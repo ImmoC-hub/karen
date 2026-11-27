@@ -185,7 +185,7 @@ class PanelMixin:
             self._run_quick(int(v))
         elif kind == "menu_close" and self.mode == "menu":
             self.close_panel()
-        elif kind == "esc":  # 창만 떠 있을 때 Esc = 끄기 (코파일럿 키 두 번과 같음)
+        elif kind == "esc":  # 창만 떠 있을 때 Esc = 끄기 (켜진 상태에서 코파일럿 키 누르기와 같음)
             self.on_command(quick.CANCEL)  # 하던 녹음은 버림
             self._on("sleep", None)
 

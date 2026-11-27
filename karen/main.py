@@ -123,15 +123,18 @@ def gui_main(cfg, args) -> None:
     tts.set_muted(True)
     io.subscribe(lambda kind, v: tts.set_muted(False) if kind == "state" and v in ("listening", "thinking") else None)
 
-    def double_off() -> None:  # 코파일럿 키 두 번 = 끄기 (백그라운드에서 계속 대기, 부르면 다시 켜짐)
+    def toggle_off() -> bool:  # 코파일럿 키: 켜져(창이 떠) 있으면 끄기 (백그라운드에서 계속 대기, 부르면 다시 켜짐)
         import winsound
 
-        print("코파일럿 키 두 번 → 끄기", flush=True)
+        if not gui.visible:
+            return False  # 꺼져 있었음 → 부름으로 처리
+        print("코파일럿 키 → 끄기", flush=True)
         tts.set_muted(True)
         inbox.put(quick.CANCEL)  # 첫 번째 누름으로 시작된 녹음은 버림
         gui.post("sleep")
         winsound.Beep(523, 90)
         winsound.Beep(392, 140)
+        return True
 
     def talk() -> None:  # 트레이 '말하기' = 코파일럿 키 누름과 같음
         if "voice" in ctx:
@@ -160,7 +163,7 @@ def gui_main(cfg, args) -> None:
             from .voice import VoiceInput
 
             io.emit("state", "loading")
-            voice = ctx["voice"] = VoiceInput(cfg, wake=not args.no_wake, inbox=inbox, on_double=double_off)
+            voice = ctx["voice"] = VoiceInput(cfg, wake=not args.no_wake, inbox=inbox, on_toggle=toggle_off)
             io.listen = voice.listen
             router = make_router(cfg, args.backend)
             call = "'캐런'이라고 부르거나 코파일럿 키를 누르세요" if voice.wake else "코파일럿 키를 누르세요"

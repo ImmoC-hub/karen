@@ -36,9 +36,9 @@ KEEP_CLIPS = 40
 
 class VoiceInput:
     """inbox: GUI에서 넣는 입력 — 글자(str), 빠른 실행((이름, [Call])), quick.CANCEL(녹음 버리기).
-    on_double: 코파일럿 키를 빠르게 두 번 눌렀을 때."""
+    on_toggle: 코파일럿 키를 누를 때 먼저 불림. True를 돌려주면(= 켜져 있어서 껐음) 호출로 안 침."""
 
-    def __init__(self, cfg: Config, wake: bool = True, inbox: queue.Queue | None = None, on_double=None):
+    def __init__(self, cfg: Config, wake: bool = True, inbox: queue.Queue | None = None, on_toggle=None):
         import sounddevice as sd
 
         from .hotkey import CopilotKey
@@ -58,12 +58,19 @@ class VoiceInput:
         self.presses: queue.Queue[None] = queue.Queue()
         self.audio: queue.Queue[np.ndarray] = queue.Queue()
         self.inbox: queue.Queue = inbox if inbox is not None else queue.Queue()
-        CopilotKey(lambda: self.presses.put(None), on_double=on_double).start()
+        self.on_toggle = on_toggle
+        CopilotKey(self._key_pressed).start()
         self.stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", blocksize=BLOCK,
                                      callback=lambda d, f, t, s: self.audio.put(d[:, 0].copy()))
         self.stream.start()
 
     # --- 공통 ---
+    def _key_pressed(self) -> None:
+        """코파일럿 키: 켜져 있으면 끄고, 꺼져 있으면 부름."""
+        if self.on_toggle and self.on_toggle():
+            return
+        self.presses.put(None)
+
     def _flush(self) -> None:
         while not self.audio.empty():
             self.audio.get_nowait()

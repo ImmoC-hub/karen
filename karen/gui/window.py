@@ -129,10 +129,10 @@ class KarenGUI(PanelMixin, FaceMixin):
         if kind == "show":  # 트레이 '창 보기'
             self.show()
             self.hide_at = now + self.hide_after
-        elif kind == "quit":  # 트레이 '종료' / 코파일럿 키 두 번
+        elif kind == "quit":  # 트레이 '종료'
             self.quit()
             return
-        elif kind == "sleep":  # 코파일럿 키 두 번 = 끄기: 말 끊고, 확인·입력창 닫고, 바로 숨김
+        elif kind == "sleep":  # 켜진 상태에서 코파일럿 키 = 끄기: 말 끊고, 확인·입력창 닫고, 바로 숨김
             self._answer(False)
             self.close_panel(restore=False)
             self.state, self.target_level = "idle", 0.0
