@@ -20,9 +20,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from karen import registry, tools  # noqa: E402,F401
-from karen.bench import CASES  # noqa: E402
+from karen.bench import CASES, CONTEXT_CASES  # noqa: E402
 from karen.config import load_config  # noqa: E402
-from karen.router import SYSTEM  # noqa: E402
+from karen.router import _router_system  # noqa: E402  (실사용과 같은 시스템 프롬프트 + '최근 대화' 형식)
 
 OUT = Path(__file__).resolve().parent / "data"
 R = random.Random(0)
@@ -123,6 +123,9 @@ def g_cap_start():
     t = R.choice([
         f"{c} 강의 캡처 시작", f"{c} 들으면서 화면 찍어줘", f"{c} 수업 캡처해서 PDF로 만들어줘", f"{c} 강의 볼 건데 캡처해줘",
         f"지금부터 {c} 강의 화면 저장해줘", f"{c} 인강 캡처 켜", f"{c} 영상 슬라이드 캡처 시작해줘",
+        # 내가 직접 듣는 중 + 화면 찍기 = 캡처 (캐런이 강의를 '틀어 주는' start_watch_lecture와 구분)
+        f"{c} 듣는 동안 화면 찍어줘", f"{c} 들을 테니까 화면 캡처해줘", f"지금 {c} 듣고 있는데 슬라이드 좀 찍어줘",
+        f"{c} 수업 들으면서 캡처 켜줘", f"{c} 보는 중이니까 화면만 저장해줘", f"내가 {c} 들을게 넌 화면 찍어",
     ])
     return t, [("start_lecture_capture", {"course": c})]
 
@@ -228,11 +231,86 @@ NO_TOOL = [
     "음악 꺼줘", "볼륨 올려줘", "화면 밝기 낮춰", "컴퓨터 꺼줘", "택시 불러줘", "뉴스 읽어줘",
     "재밌는 얘기 해줘", "공부하기 싫다", "잘 자", "안녕", "뭐 할 수 있어", "도움말", "테스트", "아아 마이크 테스트",
     "성적 언제 나와", "등록금 얼마야", "친구한테 전화해줘", "사진 찍어줘", "와이파이 연결해줘", "메모 남겨줘",
+    # 잡담·감정
+    "오늘 너무 힘들다", "요즘 잠을 못 자", "심심해", "기분 좋다", "우울해", "졸려 죽겠다", "과제 드디어 끝냈다",
+    "주말에 뭐 하지", "저녁 뭐 먹을까", "커피 마실까", "운동 해야 되는데", "집에 가고 싶다", "오늘 비 온대",
+    "너 이름이 뭐야", "넌 몇 살이야", "캐런 너 귀엽다", "칭찬해줘", "응원해줘", "위로해줘", "나 잘하고 있는 걸까",
+    "아 망했다", "헐 대박", "좋은 아침", "다녀올게", "나 왔어", "잘 있었어?", "오늘 하루 어땠어", "보고 싶었어",
+    "됐어 그만", "아무것도 아니야", "잠깐만 기다려", "혼잣말이야", "미안 잘못 불렀어", "알겠어", "오케이", "응",
+    # 일반 질문 (도구 없음)
+    "자바 상속이 뭐야", "재귀 함수 설명해줘", "블록체인이 뭐야", "오늘 무슨 요일이야", "포인터가 뭐야",
+    "시간 복잡도 쉽게 설명해줘", "영어 단어 하나 알려줘", "집중 잘 되는 방법 있어?", "공부 계획 어떻게 세워",
+    "캐시 메모리가 뭐야", "해시 함수가 뭐야", "좋은 노트 정리법 알려줘", "시험 공부 어떻게 해",
+    # 헷갈리는 말: 도구 단어가 들어가지만 시키는 말이 아님
+    "어제 강의 정리 하나도 못 했어", "사캠 비밀번호 바꿨어", "캡처 기능 진짜 편하다", "다운로드 폴더가 뭐야",
+    "컴구 시험 언제더라", "블체프 교수님 좋으시다", "강의 보다가 졸았어", "자료 정리하는 거 귀찮다",
+    "오늘 시프 수업 너무 길었어", "스킬이 뭐야", "캡처한 PDF 잘 나왔더라", "강의 다 들어서 뿌듯해",
+    "다운로드 속도 왜 이렇게 느리지", "객설 과제 마감 언제지", "알고리즘 몇 주차까지 했더라", "사캠 접속이 잘 안 되네",
+    "영상 강의 너무 지루해", "아까 받은 자료 좋더라", "알고리즘 너무 어려워", "컴구 교수님 말 빠르다",
+    "강의자료 언제 올라오려나", "정리는 나중에 할래", "캡처는 안 해도 돼", "오늘은 강의 안 볼래",
 ]
-NO_TOOL_REPLY = [
-    "그건 아직 할 수 없어요. 강의자료 정리, 사이버캠퍼스 자료 다운로드, 강의 캡처, 강의 시청, 스킬 관리를 도와드릴 수 있어요.",
-    "무엇을 도와드릴까요? 자료 정리, 자료 다운로드, 강의 캡처, 강의 시청 중에서 말씀해 주세요.",
+NO_TOOL_PRE = ["", "", "", "아 ", "음 ", "캐런 ", "야 ", "근데 ", "진짜 "]
+NO_TOOL_POST = ["", "", "", "ㅋㅋ", "..", "~", "ㅠㅠ", "?"]
+
+
+def g_none():
+    t = R.choice(NO_TOOL)
+    return (R.choice(NO_TOOL_PRE) + t + R.choice(NO_TOOL_POST)).strip(), []
+
+
+# ---------- 이전 대화가 있을 때 (convo.context_text() 형식) ----------
+DONE_LINE = {
+    "organize_files": lambda a: f"파일 {R.randint(1, 6)}개를 강의 폴더에 정리해 뒀어요:",
+    "undo_organize": lambda a: f"파일 {R.randint(1, 6)}개를 다운로드 폴더로 되돌려 놨어요.",
+    "lms_download": lambda a: f"{a.get('course', '')} 자료 {R.randint(1, 4)}개를 받아 왔어요:".strip(),
+    "start_lecture_capture": lambda a: f"{a.get('course', '')} 캡처를 시작했어요. 끝나면 '캡처 끝'이라고 말해주세요.",
+    "stop_lecture_capture": lambda a: f"다 됐어요! 장면 {R.randint(8, 40)}장을 PDF로 묶어 뒀어요:",
+    "start_watch_lecture": lambda a: f"{a.get('course', '')} 미완료 영상을 틀기 시작할게요.",
+    "watch_lecture_status": lambda a: f"{R.randint(1, 5)}개 중 {R.randint(0, 4)}개 봤어요.",
+    "stop_watch_lecture": lambda a: "강의 재생을 멈췄어요.",
+    "list_skills": lambda a: "스킬 '수업준비': 알고리즘 최신 자료 받고 다운로드 정리",
+}
+CHAT_PAIRS = [
+    ("오늘 너무 피곤하다", "많이 피곤하셨군요. 잠깐 쉬어 가는 건 어때요?"),
+    ("안녕", "안녕하세요! 무엇을 도와드릴까요?"),
+    ("심심해", "그럼 잠깐 산책이라도 다녀오는 건 어때요?"),
+    ("과제 끝났다", "와, 고생 많으셨어요!"),
 ]
+AGAIN = ["그거 다시 해줘", "한 번 더 해줘", "다시 해줘", "방금 거 또 해줘", "그거 한 번만 더", "똑같이 다시"]
+ALSO = ["{c}도 해줘", "{c}도", "{c}도 부탁해", "이번엔 {c}", "{c} 것도 해줘"]
+ALSO_LMS = ["{c}도 받아줘", "{c} 자료도 받아줘", "{c}도 다운받아줘"]
+THANKS = ["고마워", "잘했어", "오 빠르다", "알겠어", "좋아", "굿", "고마워 잘했어", "오 깔끔하네", "됐다", "수고했어", "땡큐"]
+SINGLE_GENS = None  # main에서 채움 (함수 정의 순서 때문)
+
+
+def ctx_line(user: str, calls) -> str:
+    if not calls:
+        return f"사용자: {user}"
+    n, a = calls[0]
+    done = DONE_LINE.get(n, lambda a: "완료했어요.")(a)
+    return f"사용자: {user}\n캐런: [{n} 완료] {done}"
+
+
+def g_context():
+    """(최근 대화, 문장, 정답 호출)."""
+    r = R.random()
+    if r < 0.15:  # 앞은 잡담, 지금은 명령 → 평소대로
+        u, a = R.choice(CHAT_PAIRS)
+        t, calls = R.choice(SINGLE_GENS)()
+        return f"사용자: {u}\n캐런: {a}", t, calls
+    prev_t, prev = R.choice(SINGLE_GENS)()
+    ctx = ctx_line(prev_t, prev)
+    name, args = prev[0]
+    if r < 0.40:  # "그거 다시" → 같은 호출
+        return ctx, R.choice(AGAIN), prev
+    if r < 0.60 and "course" in args and name in ("lms_download", "organize_files", "start_watch_lecture", "start_lecture_capture"):
+        c = course()
+        pool = ALSO_LMS if name == "lms_download" else ALSO
+        return ctx, R.choice(pool).format(c=c), [(name, {"course": c})]
+    if r < 0.85:  # 고맙다·감탄 → 예전 명령을 다시 부르면 안 됨
+        return ctx, R.choice(THANKS) + R.choice(["", "", "!", "ㅋㅋ"]), []
+    t, calls = R.choice(SINGLE_GENS)()  # 앞 작업과 상관없는 새 명령
+    return ctx, t, calls
 
 # ---------- 음성 인식 오류 흉내 ----------
 NOISE = [("자료", "자로"), ("해줘", "해져"), ("해줘", "해죠"), ("받아줘", "바다줘"), ("정리", "정니"), ("캡처", "캡쳐"),
@@ -281,32 +359,36 @@ def tools_schema(skills: list[tuple[str, str]]) -> list[dict]:
     return out
 
 
-def record(text: str, calls, skills) -> dict:
+def record(text: str, calls, skills, context: str = "") -> dict:
     if calls:
         asst = {"role": "assistant", "content": "", "tool_calls": [
             {"type": "function", "function": {"name": n, "arguments": a}} for n, a in calls]}
     else:
-        asst = {"role": "assistant", "content": R.choice(NO_TOOL_REPLY)}
-    return {"messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": text}, asst],
+        # 도구가 필요 없으면 빈 대답: 대답은 대화 모델이 따로 하므로, 라우터는 아무것도 안 만드는 게 가장 빠름
+        asst = {"role": "assistant", "content": ""}
+    return {"messages": [{"role": "system", "content": _router_system(context)}, {"role": "user", "content": text}, asst],
             "tools": tools_schema(skills)}
 
 
-WEIGHTS = [(g_organize, 14), (g_undo, 6), (g_lms, 20), (g_cap_start, 10), (g_cap_stop, 7),
+WEIGHTS = [(g_organize, 14), (g_undo, 6), (g_lms, 20), (g_cap_start, 12), (g_cap_stop, 7),
            (g_watch_start, 10), (g_watch_status, 4), (g_watch_stop, 4), (g_list, 3),
-           ("delete", 4), ("run", 6), (g_save, 6), (g_multi, 4), ("none", 8)]
+           ("delete", 4), ("run", 6), (g_save, 6), (g_multi, 4), (g_none, 26), ("context", 14)]
 MAX_REPEAT = 3  # 같은 문장은 최대 3번까지 (스킬 목록 등 다른 맥락으로)
 
 
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
-    ap.add_argument("--n", type=int, default=2500)
+    ap.add_argument("--n", type=int, default=3000)
     ap.add_argument("--val", type=float, default=0.08)
     a = ap.parse_args()
-    banned = {c[0].replace(" ", "") for c in CASES}
+    global SINGLE_GENS
+    SINGLE_GENS = [g_organize, g_lms, g_lms, g_cap_start, g_cap_stop, g_watch_start, g_watch_status, g_watch_stop, g_list]
+    banned = {c[0].replace(" ", "") for c in CASES} | {c[1].replace(" ", "") for c in CONTEXT_CASES}
     gens, w = zip(*WEIGHTS)
     seen: dict[str, int] = {}
     rows: list[dict] = []
+    kinds: dict[str, int] = {}
     tries = 0
     while len(rows) < a.n and tries < a.n * 50:
         tries += 1
@@ -314,21 +396,24 @@ def main() -> None:
         g = R.choices(gens, weights=w)[0]
         if g in ("delete", "run") and not skills:
             skills = R.sample(SKILL_POOL, 2)
+        context = ""
         if g == "delete":
             text, calls = g_delete(skills)
         elif g == "run":
             text, calls = g_run(skills)
-        elif g == "none":
-            text, calls = R.choice(NO_TOOL), []
+        elif g == "context":
+            context, text, calls = g_context()
         else:
             text, calls = g()
-        if g != "none":
+        if g not in (g_none, "context"):
             text, calls = noisy(text, calls)
-        key = text.replace(" ", "")
-        if key in banned or seen.get(key, 0) >= MAX_REPEAT:
+        key = (context[:40] if g == "context" else "") + text.replace(" ", "")
+        if text.replace(" ", "") in banned or seen.get(key, 0) >= MAX_REPEAT:
             continue
         seen[key] = seen.get(key, 0) + 1
-        rows.append(record(text, calls, skills))
+        kind = "context" if g == "context" else ("none" if not calls else "tool")
+        kinds[kind] = kinds.get(kind, 0) + 1
+        rows.append(record(text, calls, skills, context))
     R.shuffle(rows)
     nv = int(len(rows) * a.val)
     OUT.mkdir(exist_ok=True)
@@ -337,10 +422,14 @@ def main() -> None:
             for r in part:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
     print(f"train {len(rows) - nv} / val {nv} → {OUT}")
-    for r in rows[:8]:
+    print("구성:", ", ".join(f"{k} {v} ({v / len(rows):.0%})" for k, v in sorted(kinds.items())))
+    for r in rows[:12]:
+        sysmsg = r["messages"][0]["content"]
+        ctx = sysmsg.split("\n")[-1] if "최근 대화" in sysmsg else ""
         u = r["messages"][1]["content"]
         tc = r["messages"][2].get("tool_calls")
-        print(" ", u, "→", [(c["function"]["name"], c["function"]["arguments"]) for c in tc] if tc else "(답변)")
+        print(" ", (f"[앞: {ctx}] " if ctx else "") + u, "→",
+              [(c["function"]["name"], c["function"]["arguments"]) for c in tc] if tc else "(도구 없음)")
 
 
 if __name__ == "__main__":

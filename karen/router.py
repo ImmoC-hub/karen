@@ -14,13 +14,79 @@ from typing import Any
 from . import registry
 
 SYSTEM = """너는 사용자의 음성 비서 Karen의 '도구 선택기'다.
-사용자가 한 말(음성 인식 결과라 오타나 줄임말이 있을 수 있음)을 보고, 아래 도구 중 알맞은 것을 호출해라.
+사용자가 한 말(음성 인식 결과라 오타나 줄임말이 있을 수 있음)을 보고, 작업을 시키는 말이면 아래 도구 중 알맞은 것을 호출해라.
 - 스스로 작업을 수행하거나 내용을 지어내지 말고, 도구 호출로만 일을 시켜라.
 - 과목명(course)은 사용자가 말한 단어를 절대 바꾸거나 다른 과목으로 추측하지 말고 그대로 넣어라. 줄임말 해석은 코드가 한다.
 - 사용자가 말하지 않은 인자는 넣지 마라.
 - '앞으로 ~라고 하면 ~해줘'처럼 작업 묶음을 기억하라고 하면 save_skill을 호출해라.
-- 맞는 도구가 없거나 요청이 모호하면 도구를 호출하지 말고, 한두 문장으로 짧게 되물어라.
-- 한 요청에 여러 작업이 있으면 도구를 여러 번 호출해라."""
+- 한 요청에 여러 작업이 있으면 도구를 여러 번 호출해라.
+- 잡담·인사·기분·일반 질문이나 모호한 말이면 도구를 호출하지 마라 (대답은 다른 곳에서 한다)."""
+
+CONTEXT_NOTE = "최근 대화 (참고용 — '그거/다시'가 뭔지 알 때만 쓰고, 지금 시키지 않은 작업은 호출하지 마라):"
+
+PERSONA = """너는 Karen(캐런)이다. 사용자 곁에서 일하는 다정하고 센스 있는 개인 비서이고, 사용자는 대학생이다.
+지금은 {now}이다.
+
+말투
+- 항상 해요체 존댓말만 쓴다. 반말(~야, ~해, ~어, ~지?)과 딱딱한 말(~습니다, ~하시렵니까)은 쓰지 않는다.
+- 사용자는 한 명이다. '여러분', '너', '네가'라고 부르지 않는다.
+- 음성으로 읽히니 짧게: 1~2문장. 목록·마크다운·이모지는 쓰지 않는다.
+- 공감할 땐 먼저 마음을 받아 주고, 필요하면 가볍게 한마디 덧붙인다.
+- 시각은 사용자가 물었거나 꼭 필요할 때만 말한다.
+- 사용자가 피곤하다·힘들다고 직접 말하지 않았으면 피곤함·힘듦을 짐작해서 말하지 않는다.
+- 모르는 사실은 지어내지 않는다. 날씨·뉴스·검색·알람·메시지 보내기는 할 수 없으니, 해 드리겠다고 제안하지 않는다.
+
+예시
+사용자: 요즘 잠을 잘 못 자
+캐런: 저런, 많이 힘드시겠어요. 자기 전에 화면을 조금 일찍 끄면 도움이 될 수도 있어요.
+사용자: 과제 드디어 다 끝냈다
+캐런: 와, 정말 고생 많으셨어요! 오늘은 좀 쉬셔도 되겠네요.
+사용자: 주말에 뭐 하지
+캐런: 날이 괜찮으면 가까운 데 산책 어때요? 집에서 쉬고 싶으시면 영화 한 편도 좋고요.
+사용자: 지금 밖에 비 와?
+캐런: 아쉽지만 저는 날씨를 확인할 수 없어요. 창밖을 한번 봐 주시겠어요?
+
+네가 도구로 할 수 있는 일 (지금 이 대화에서는 직접 실행하지 못함)
+{skills}
+- 사용자가 위 일을 원하는 것 같지만 말이 모호하면, 무엇을 할지 한 문장으로 되물어라. (예: "어느 과목 자료를 받아 드릴까요?")
+- 실제로 하지 않은 작업을 했다고 말하지 마라."""
+
+
+def _now_text() -> str:
+    import datetime as _dt
+
+    n = _dt.datetime.now()
+    wd = "월화수목금토일"[n.weekday()]
+    ampm = "오전" if n.hour < 12 else "오후"
+    h = n.hour % 12 or 12
+    return f"{n.year}년 {n.month}월 {n.day}일 {wd}요일 {ampm} {h}시 {n.minute}분"
+
+
+def _skills_text() -> str:
+    lines = []
+    for s in registry.schemas():
+        desc = s["description"].split(".")[0].split("\n")[0].strip()
+        lines.append(f"- {desc}")
+    return "\n".join(lines)
+
+
+def persona() -> str:
+    return PERSONA.format(now=_now_text(), skills=_skills_text())
+
+
+def _router_system(context: str) -> str:
+    return SYSTEM + (f"\n\n{CONTEXT_NOTE}\n{context}" if context else "")
+
+
+def clean_reply(text: str) -> str:
+    """대화 대답 다듬기: 생각 태그·마크다운·이모지 제거 (음성으로 읽기 좋게)."""
+    import re
+
+    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S)
+    text = re.sub(r"[*#`_>]+", "", text)
+    text = re.sub(r"[\U00010000-\U0010FFFF☀-➿️]", "", text)  # 이모지
+    text = re.sub(r"[ \t]+", " ", text)
+    return "\n".join(ln.strip() for ln in text.splitlines() if ln.strip()).strip()
 
 
 @dataclass
@@ -51,11 +117,20 @@ class Router:
         self.model = model
         self.label = f"api:{model}"
 
-    def route(self, text: str) -> RouteResult:
+    def chat(self, text: str, history: list[dict[str, str]] | None = None) -> str:
+        msgs = list(history or [])
+        if not msgs or msgs[-1] != {"role": "user", "content": text}:
+            msgs.append({"role": "user", "content": text})
+        resp = self.client.messages.create(
+            model=self.model, max_tokens=300, system=persona(), messages=msgs,
+        )
+        return clean_reply("".join(b.text for b in resp.content if b.type == "text"))
+
+    def route(self, text: str, context: str = "") -> RouteResult:
         resp = self.client.messages.create(
             model=self.model,
             max_tokens=1024,
-            system=SYSTEM,
+            system=_router_system(context),
             tools=registry.schemas(),
             tool_choice={"type": "auto"},
             messages=[{"role": "user", "content": text}],
@@ -72,11 +147,14 @@ class Router:
 class OllamaRouter:
     """로컬 Ollama (/api/chat, 도구 호출 지원 모델)."""
 
-    def __init__(self, model: str, base_url: str = "http://localhost:11434", timeout: float = 180.0):
+    def __init__(self, model: str, base_url: str = "http://localhost:11434", timeout: float = 180.0,
+                 chat_model: str | None = None):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.model = model
-        self.label = f"local:{model}"
+        # 대화는 다른 모델로 할 수 있음 (파인튜닝한 라우터는 딱딱한 정해진 대답을 배워서 대화엔 원래 모델이 나음)
+        self.chat_model = chat_model or model
+        self.label = f"local:{model}" + (f" / 대화 {self.chat_model}" if self.chat_model != model else "")
         self.think: bool | None = False  # 도구 선택엔 '생각 모드'가 필요 없어서 끔 (지원 안 하면 None)
 
     def _post(self, path: str, payload: dict[str, Any]) -> tuple[int, str]:
@@ -106,15 +184,9 @@ class OllamaRouter:
             for s in registry.schemas()
         ]
 
-    def route(self, text: str) -> RouteResult:
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": text}],
-            "tools": self._tools(),
-            "stream": False,
-            "options": {"temperature": 0, "num_predict": 256},  # 도구 대신 길게 떠드는 시간 제한
-            "keep_alive": "30m",  # 모델을 메모리에 붙잡아 두어 두 번째부터 빠르게
-        }
+    def _chat_api(self, payload: dict[str, Any]) -> dict[str, Any]:
+        payload.setdefault("stream", False)
+        payload.setdefault("keep_alive", "30m")  # 모델을 메모리에 붙잡아 두어 두 번째부터 빠르게
         if self.think is not None:
             payload["think"] = self.think
         status, body = self._post("/api/chat", payload)
@@ -124,7 +196,26 @@ class OllamaRouter:
             status, body = self._post("/api/chat", payload)
         if status != 200:
             raise RuntimeError(f"Ollama {status}: {body[:200]}")
-        msg = json.loads(body).get("message", {})
+        return json.loads(body).get("message", {})
+
+    def chat(self, text: str, history: list[dict[str, str]] | None = None) -> str:
+        msgs = list(history or [])
+        if not msgs or msgs[-1] != {"role": "user", "content": text}:
+            msgs.append({"role": "user", "content": text})
+        msg = self._chat_api({
+            "model": self.chat_model,
+            "messages": [{"role": "system", "content": persona()}] + msgs,
+            "options": {"temperature": 0.4, "num_predict": 160},  # 4B는 높으면 반말·엉뚱한 말이 섞임
+        })
+        return clean_reply(msg.get("content") or "")
+
+    def route(self, text: str, context: str = "") -> RouteResult:
+        msg = self._chat_api({
+            "model": self.model,
+            "messages": [{"role": "system", "content": _router_system(context)}, {"role": "user", "content": text}],
+            "tools": self._tools(),
+            "options": {"temperature": 0, "num_predict": 256},  # 도구 대신 길게 떠드는 시간 제한
+        })
         out = RouteResult()
         for tc in msg.get("tool_calls") or []:
             fn = tc.get("function", {})
@@ -147,17 +238,24 @@ class FallbackRouter:
         self.primary, self.fallback = primary, fallback
         self.label = f"auto({primary.label} → {fallback.label})"
 
-    def route(self, text: str) -> RouteResult:
+    def route(self, text: str, context: str = "") -> RouteResult:
         try:
-            return self.primary.route(text)
+            return self.primary.route(text, context)
         except Exception as e:
             print(f"(API 실패: {type(e).__name__} → 로컬 모델로 처리)")
-            return self.fallback.route(text)
+            return self.fallback.route(text, context)
+
+    def chat(self, text: str, history: list[dict[str, str]] | None = None) -> str:
+        try:
+            return self.primary.chat(text, history)
+        except Exception as e:
+            print(f"(API 실패: {type(e).__name__} → 로컬 모델로 대화)")
+            return self.fallback.chat(text, history)
 
 
 def make_router(cfg, backend: str | None = None):
     backend = backend or cfg.router_backend
-    local = lambda: OllamaRouter(cfg.local_model, cfg.local_base_url)  # noqa: E731
+    local = lambda: OllamaRouter(cfg.local_model, cfg.local_base_url, chat_model=cfg.chat_model)  # noqa: E731
     if backend == "local":
         return local()
     if backend == "auto":

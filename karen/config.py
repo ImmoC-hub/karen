@@ -26,6 +26,7 @@ class Config:
     router_backend: str
     local_model: str
     local_base_url: str
+    chat_model: str | None
     stt_model: str
     stt_language: str
     capture: dict
@@ -57,6 +58,7 @@ def load_config(path: Path | None = None) -> Config:
         router_backend=raw["router"].get("backend", "api"),
         local_model=raw["router"].get("local_model", "qwen3.5:4b"),
         local_base_url=raw["router"].get("local_base_url", "http://localhost:11434"),
+        chat_model=raw["router"].get("chat_model"),
         stt_model=raw.get("stt", {}).get("model", "small"),
         stt_language=raw.get("stt", {}).get("language", "ko"),
         capture=raw.get("capture", {}),

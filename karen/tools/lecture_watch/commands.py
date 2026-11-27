@@ -40,7 +40,7 @@ def start_watch_lecture(course: str | None = None, week: int | None = None, capt
         c = resolve_course(cfg, course)
         if c is None:
             names = ", ".join(x.name for x in cfg.courses)
-            return ToolResult(f"'{course}' 과목을 모르겠어요. 등록된 과목: {names}", ok=False)
+            return ToolResult(f"'{course}'는 제가 모르는 과목이에요. 등록된 과목은 {names}예요.", ok=False)
         courses = [c]
     else:
         courses = list(cfg.courses)
@@ -67,7 +67,7 @@ def start_watch_lecture(course: str | None = None, week: int | None = None, capt
 @tool(name="watch_lecture_status", description="틀어 둔 사캠 강의 시청이 어디까지 됐는지 알려준다. '시청 상태', '강의 다 봤어?'.")
 def watch_lecture_status() -> ToolResult:
     if _active is None:
-        return ToolResult("틀어 둔 강의가 없어요.")
+        return ToolResult("지금 틀어 둔 강의는 없어요.")
     return ToolResult(("끝났어요. " if _active.finished else "") + _active.status())
 
 
@@ -75,10 +75,10 @@ def watch_lecture_status() -> ToolResult:
 def stop_watch_lecture() -> ToolResult:
     global _active
     if _active is None or not _active.running:
-        return ToolResult("틀어 둔 강의가 없어요.")
+        return ToolResult("지금 틀어 둔 강의는 없어요.")
     w, _active = _active, None
     w.stop()
-    return ToolResult("멈췄어요. " + w.status())
+    return ToolResult("강의 재생을 멈췄어요. " + w.status())
 
 
 def shutdown() -> str | None:

@@ -172,19 +172,18 @@ def _run(cfg: Config, courses: list[Course], week: int | None, all_weeks: bool, 
 
 
 def _format(cfg: Config, results: list[CourseRes], dry_run: bool, multi: bool) -> ToolResult:
-    verb = "받을 파일" if dry_run else "받은 파일"
     total = sum(len(r.planned) for r in results)
     skipped = [x for r in results for x in r.skipped]
     if not multi:  # 한 과목: 예전과 같은 모양
         if not results:
-            return ToolResult("새로 받을 파일이 없어요.")
+            return ToolResult("새로 올라온 자료는 없어요.")
         r = results[0]
         if r.note:
             return ToolResult(f"{r.course.name}: {r.note}", ok="오류" not in r.note and "찾지 못" not in r.note)
-        lines = [f"{r.course.name} {verb} {total}개:"] if total else [f"{r.course.name}: 새로 받을 파일이 없어요."]
+        lines = [f"{r.course.name} 자료 {total}개를 {'받을게요' if dry_run else '받아 왔어요'}:"] if total else [f"{r.course.name}에는 새로 올라온 자료가 없어요."]
     else:  # 음성은 첫 줄만 읽으므로 첫 줄에 요약
         n = sum(1 for r in results if r.planned)
-        lines = [f"{verb} {total}개 ({n}과목):"] if total else ["새로 받을 파일이 없어요."]
+        lines = [f"{n}과목에서 자료 {total}개를 {'받을게요' if dry_run else '받아 왔어요'}:"] if total else ["새로 올라온 자료는 없어요."]
     for r in results:
         head = f"{r.course.name} " if multi else ""
         for item, name, dest in r.planned:
@@ -192,10 +191,10 @@ def _format(cfg: Config, results: list[CourseRes], dry_run: bool, multi: bool) -
     if multi:
         empty = [r.course.name for r in results if not r.planned and not r.note]
         if empty:
-            lines.append(f"새 파일 없음: {', '.join(empty)}")
+            lines.append(f"새 자료 없음: {', '.join(empty)}")
         lines += [f"{r.course.name}: {r.note}" for r in results if r.note]
     if skipped:
-        lines.append(f"(이미 있는 파일 {len(skipped)}개 건너뜀: {', '.join(skipped[:5])}{' …' if len(skipped) > 5 else ''})")
+        lines.append(f"(이미 받아 둔 파일 {len(skipped)}개는 건너뛰었어요: {', '.join(skipped[:5])}{' …' if len(skipped) > 5 else ''})")
     return ToolResult("\n".join(lines), changed=bool(total), ok=not any(r.note and "오류" in r.note for r in results))
 
 
@@ -295,11 +294,11 @@ def lms_download(course: str | None = None, week: int | None = None, all_weeks: 
         c = resolve_course(cfg, course)
         if c is None:
             names = ", ".join(x.name for x in cfg.courses)
-            return ToolResult(f"'{course}' 과목을 모르겠어요. 등록된 과목: {names}", ok=False)
+            return ToolResult(f"'{course}'는 제가 모르는 과목이에요. 등록된 과목은 {names}예요.", ok=False)
         courses = [c]
     else:
         courses = list(cfg.courses)
     try:
         return _run(cfg, courses, week, all_weeks, dry_run)
     except Exception as e:
-        return ToolResult(f"사이버캠퍼스 작업 중 오류: {type(e).__name__}: {e}", ok=False)
+        return ToolResult(f"앗, 사이버캠퍼스에서 작업하다 문제가 생겼어요. ({type(e).__name__}: {e})", ok=False)

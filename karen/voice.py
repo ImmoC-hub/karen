@@ -59,6 +59,7 @@ class VoiceInput:
         self.audio: queue.Queue[np.ndarray] = queue.Queue()
         self.inbox: queue.Queue = inbox if inbox is not None else queue.Queue()
         self.on_toggle = on_toggle
+        self.with_command = False  # 방금 호출이 "캐런, ~해줘"처럼 명령까지 같이 말한 것인지
         CopilotKey(self._key_pressed).start()
         self.stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", blocksize=BLOCK,
                                      callback=lambda d, f, t, s: self.audio.put(d[:, 0].copy()))
@@ -151,7 +152,25 @@ class VoiceInput:
             m2 = self._call(full)
             if m2:
                 full = full[m2.end():]
+            self.with_command = True
             return full.strip(" ,.!?~") or rest
+
+    def _greet(self) -> None:
+        """이름만 불렀거나 키로 불렀을 때: 때에 맞는 인사를 하고, 말이 끝난 뒤에 듣기 시작 (자기 목소리 안 받아쓰게)."""
+        from . import greeting
+
+        text = greeting.on_wake(full=True)
+        if not text:
+            return
+        io.emit("state", "listening")  # GUI가 음성을 풀어 줌 (창이 숨어 있을 땐 꺼져 있음)
+        io.say(text)
+        t0 = time.time()
+        while tts.busy() and time.time() - t0 < 6:
+            if self._pressed():  # 인사 중에 키를 다시 누르면 인사 끊고 바로 듣기
+                tts.hush()
+                break
+            time.sleep(0.05)
+        self._flush()
 
     def _judge(self, clip: np.ndarray):
         """소리 한 덩어리가 '캐런' 호출인지 → (이름 위치 match 또는 None, 받아쓴 글)."""
@@ -266,9 +285,16 @@ class VoiceInput:
         빠른 실행이면 문장 대신 [Call] 목록을 반환."""
         while True:
             io.emit("state", "idle")
+            self.with_command = False
             text = self._wait_for_wake()
+            hello = ""
             if text is None:
+                self._greet()
                 text = self._record_command()
+            elif self.with_command:  # "캐런, ~해줘": 그날 첫 부름이면 인사만 한마디 곁들임
+                from . import greeting
+
+                hello = greeting.on_wake(full=False)
             if isinstance(text, tuple):  # 빠른 실행
                 label, calls = text
                 print(f"⚡ 빠른 실행: {label}", flush=True)
@@ -280,4 +306,6 @@ class VoiceInput:
             print(f"👂 들은 말: {text!r}" if text else "👂 아무 말도 못 들었어요.", flush=True)
             if text:
                 io.emit("heard", text)
+                if hello:
+                    io.say(hello)
                 return text

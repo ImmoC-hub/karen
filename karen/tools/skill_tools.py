@@ -82,7 +82,7 @@ def save_skill(
     if dry_run:
         return ToolResult(("(같은 이름의 스킬을 덮어써요)\n" if exists else "") + preview, changed=True)
     path = skills.save(sk)
-    return ToolResult(f"저장했어요 → {path.name}\n{preview}", changed=True)
+    return ToolResult(f"기억해 둘게요! →{path.name}\n{preview}", changed=True)
 
 
 @tool(name="list_skills", description="저장된 스킬 목록을 보여준다. '스킬 뭐 있어?', '내 스킬 목록'.")
@@ -104,7 +104,7 @@ def delete_skill(name: str, dry_run: bool = False) -> ToolResult:
     s = skills.find(name)
     if s is None or s.path is None:
         names = ", ".join(k.name for k in skills.load_all()) or "없음"
-        return ToolResult(f"'{name}' 스킬이 없어요. 저장된 스킬: {names}", ok=False)
+        return ToolResult(f"'{name}' 스킬은 아직 없어요. 저장된 스킬은 {names}예요.", ok=False)
     if dry_run:
         return ToolResult("삭제할 스킬:\n" + skills.describe(s), changed=True)
     trash = skills.SKILLS_DIR / "_deleted"  # 완전 삭제 대신 휴지통 폴더로 이동

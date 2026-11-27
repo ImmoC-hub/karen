@@ -7,7 +7,7 @@ import threading
 import time
 import traceback
 
-from . import history, io, registry, skills, tools  # noqa: F401  (tools import = 도구 등록)
+from . import convo, history, io, registry, skills, tools  # noqa: F401  (tools import = 도구 등록)
 from .config import load_config
 from .registry import ToolResult
 from .router import make_router
@@ -19,12 +19,13 @@ def _exec(tool, call, **extra) -> ToolResult:
         return tool.fn(**call.args, **extra)
     except Exception as e:
         traceback.print_exc()
-        return ToolResult(f"{call.name} 실패: {type(e).__name__}: {e}", ok=False)
+        return ToolResult(f"앗, 하다가 문제가 생겼어요. ({type(e).__name__}: {e})", ok=False)
 
 
 def _done(call, res: ToolResult, t0: float) -> None:
     """결과를 작업 이력에 남기고 보여준다. 실패면 붉은 글씨(io.error)."""
     history.record(call.name, call.args, res.ok, res.text, time.time() - t0)
+    convo.add("assistant", f"[{call.name} {'완료' if res.ok else '실패'}] {res.text.splitlines()[0] if res.text else ''}")
     (io.say if res.ok else io.error)(res.text)
 
 
@@ -36,9 +37,9 @@ def run_calls(calls) -> None:
         if call.name == "run_skill":  # 스킬은 단계들로 펼쳐서 실행
             sk = skills.find(call.args.get("name", ""))
             if sk is None:
-                io.error(f"'{call.args.get('name')}' 스킬이 없어요.")
+                io.error(f"'{call.args.get('name')}' 스킬은 아직 없어요.")
                 continue
-            io.say(f"⚡ 스킬 '{sk.name}' 실행 ({len(sk.steps)}단계)")
+            io.say(f"'{sk.name}' 시작할게요. ⚡ {len(sk.steps)}단계")
             run_calls(sk.steps)  # 단계 안에 run_skill은 저장 단계에서 막혀 있어 무한반복 없음
             continue
         tool = registry.get(call.name)
@@ -50,29 +51,46 @@ def run_calls(calls) -> None:
                 _done(call, preview, t0)
                 continue
             io.say(preview.text)
-            if not io.confirm("실행할까요?"):
+            if not io.confirm("이대로 진행할까요?"):
                 history.record(call.name, call.args, True, "취소", time.time() - t0)
-                io.say("취소했어요.")
+                convo.add("assistant", f"[{call.name} 취소됨]")
+                io.say("알겠어요, 그대로 둘게요.")
                 continue
             t0 = time.time()
         _done(call, _exec(tool, call), t0)
 
 
 def handle(router, text: str) -> None:
+    context = convo.context_text()  # 이번 말을 넣기 전의 최근 대화 (라우터 참고용)
+    convo.add("user", text)
     sk = skills.match_trigger(text)  # 1) 로컬 트리거: LLM 안 거침
     if sk is not None:
-        io.say(f"⚡ 스킬 '{sk.name}' (트리거 일치, {len(sk.steps)}단계)")
+        io.say(f"'{sk.name}' 시작할게요. ⚡ {len(sk.steps)}단계")
         run_calls(sk.steps)
         return
-    result = router.route(text)  # 2) 그 외에는 LLM이 도구 선택
+    result = router.route(text, context)  # 2) 작업이면 LLM이 도구 선택
     if result.calls:
         run_calls(result.calls)
-    else:
-        io.say(result.message or "무슨 말씀인지 모르겠어요.")
+        return
+    chat(router, text, result.message)  # 3) 도구가 필요 없는 말 → 대화
+
+
+def chat(router, text: str, fallback: str = "") -> None:
+    try:
+        reply = router.chat(text, convo.messages())
+    except Exception:
+        traceback.print_exc()
+        reply = ""
+    reply = reply or fallback or "음, 제가 잘 못 알아들었어요. 한 번만 다시 말해 주실래요?"
+    convo.add("assistant", reply)
+    io.say(reply)
 
 
 def loop(router, hint: str) -> None:
-    io.say(f"Karen 준비됨 (라우터: {router.label}). {hint}")
+    from . import greeting
+
+    print(f"(라우터: {router.label})", flush=True)
+    io.say(f"{greeting.startup()} {hint}")
     while True:
         try:
             text = io.listen()
@@ -86,7 +104,7 @@ def loop(router, hint: str) -> None:
                     handle(router, text)
             except Exception as e:  # 한 명령이 실패해도 Karen은 계속 듣기
                 traceback.print_exc()
-                io.error(f"오류가 났어요: {e}")
+                io.error(f"앗, 처리하다가 문제가 생겼어요. ({e})")
 
 
 def shutdown() -> None:
@@ -111,7 +129,7 @@ def gui_main(cfg, args) -> None:
 
     winutil.dpi_aware()
     inbox: queue.Queue = queue.Queue()  # 글자 입력·빠른 실행 → 작업 스레드 (음성 준비 전에 넣은 것도 남아 있음)
-    gui = KarenGUI(on_command=inbox.put)
+    gui = KarenGUI(on_command=inbox.put, on_stop=lambda: ctx["voice"].presses.put(None) if "voice" in ctx else None)
     io.subscribe(gui.post)
     io.confirm = gui.confirm
     ctx: dict = {}  # 작업 스레드가 만든 VoiceInput (트레이 메뉴에서 씀)

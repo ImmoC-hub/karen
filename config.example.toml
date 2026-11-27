@@ -10,6 +10,9 @@ semester = "2026-2"
 # "auto" = API 먼저, 인터넷/키 문제면 로컬로 자동 전환
 backend = "auto"
 local_model = "qwen3.5:4b"
+# 도구가 필요 없는 말(인사·잡담)에 대답할 모델. 생략하면 local_model. 파인튜닝한 라우터(karen-router)를
+# local_model로 쓸 때도 대화는 원래 모델(qwen3.5:4b)이 더 자연스러움
+chat_model = "qwen3.5:4b"
 local_base_url = "http://localhost:11434"
 # 학교 BAZE 게이트웨이 (Anthropic 호환 엔드포인트). 키는 환경변수 BAZE_API_KEY
 base_url = "https://factchat-cloud.mindlogic.ai/v1/gateway/claude"
