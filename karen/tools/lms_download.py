@@ -5,12 +5,13 @@
 """
 from __future__ import annotations
 
+import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..config import Config, Course, load_config
+from ..config import ROOT, Config, Course, load_config
 from ..lms.browser import BASE, ensure_login, open_context
 from ..registry import ToolResult, tool
 from .organize_files import _subdir, resolve_course
@@ -80,95 +81,224 @@ def _open_item(page, item: Item, timeout: float = 10.0):
     raise TimeoutError(f"'{item.title}' 자료 화면이 열리지 않았어요")
 
 
+def _close_item(page) -> None:
+    """자료 상세 팝업을 닫는다('학습종료' 버튼). 안 닫으면 팝업이 목록을 가려 다음 항목 클릭이 5초 뒤 실패하고,
+    강의실을 처음부터 다시 여느라(약 6초) 항목마다 10초 넘게 버리게 된다. Esc로는 안 닫힌다."""
+    btn = page.locator("#btnPreviewClose")
+    try:
+        if btn.count() and btn.first.is_visible():
+            btn.first.click(timeout=3_000)
+            page.locator("#previewFrame").first.wait_for(state="hidden", timeout=5_000)
+    except Exception:
+        pass  # 못 닫았으면 다음 항목에서 예전처럼 강의실을 다시 열어 복구
+
+
 def _existing_names(folder: Path) -> set[str]:
     return {p.name for p in folder.rglob("*") if p.is_file()} if folder.exists() else set()
 
 
-def _run(cfg: Config, course: Course, week: int | None, all_weeks: bool, dry_run: bool) -> ToolResult:
+# 항목별 첨부파일 이름 캐시. 지난 주차 자료는 거의 안 바뀌므로, 이미 다 받은 항목은 다시 열지 않는다.
+ITEMS_CACHE = ROOT / "data" / "lms_items.json"
+FRESH_WEEKS = 2  # 최근 이만큼의 주차는 캐시가 있어도 항상 다시 연다(교수님이 파일을 더 올릴 수 있음)
+PLAN_TTL = 600  # 미리보기 결과를 실제 실행에 재사용하는 시간(초)
+_plans: dict[tuple, tuple[float, dict[str, list[tuple[Item, str, Path]]]]] = {}
+
+
+def _load_cache() -> dict[str, list[str]]:
+    try:
+        return json.loads(ITEMS_CACHE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_cache(cache: dict[str, list[str]]) -> None:
+    try:
+        ITEMS_CACHE.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _progress(text: str) -> None:
+    """GUI 상태 줄에 진행 상황 표시('알고리즘 확인 중 (2/7)'). 빈 문자열이면 지움."""
+    from .. import io as kio
+
+    kio.emit("progress", text)
+
+
+@dataclass
+class CourseRes:
+    course: Course
+    planned: list[tuple[Item, str, Path]] = field(default_factory=list)  # (항목, 파일명, 저장경로)
+    skipped: list[str] = field(default_factory=list)  # 이미 있는 파일
+    note: str | None = None  # 과목을 못 찾음 등
+
+
+def _run(cfg: Config, courses: list[Course], week: int | None, all_weeks: bool, dry_run: bool) -> ToolResult:
+    key = (tuple(c.name for c in courses), week, all_weeks)
+    multi = len(courses) > 1
+    plan = None
+    if not dry_run:  # 방금 미리보기를 했으면 다시 훑지 않고 받을 것만 받는다
+        saved = _plans.pop(key, None)
+        if saved and time.time() - saved[0] < PLAN_TTL:
+            plan = saved[1]
+            courses = [c for c in courses if plan.get(c.name)]
+    cache = _load_cache()
+    results: list[CourseRes] = []
+    try:
+        with open_context(headless=True) as ctx:
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            _progress("사이버캠퍼스 로그인 확인 중")
+            if not ensure_login(page):
+                return ToolResult(
+                    "사이버캠퍼스 로그인에 실패했어요. 계정을 저장하지 않았거나 비밀번호가 바뀌었으면 "
+                    "터미널에서 `python -m karen.lms setpw`, 아니면 `python -m karen.lms login` 후 다시 시켜주세요."
+                )
+            for n, course in enumerate(courses, 1):  # 과목을 안 말했으면 전부 한 브라우저로 훑는다
+                _progress(f"{course.name} {'확인' if dry_run else '받는'} 중 ({n}/{len(courses)})")
+                try:
+                    todo = plan.get(course.name) if plan else None
+                    results.append(_run_course(cfg, page, course, week, all_weeks, dry_run, cache, todo))
+                except Exception as e:
+                    if not multi:
+                        raise
+                    results.append(CourseRes(course, note=f"오류 {type(e).__name__}: {str(e).splitlines()[0][:80]}"))
+    finally:
+        _save_cache(cache)
+        _progress("")
+    if dry_run:
+        _plans[key] = (time.time(), {r.course.name: r.planned for r in results})
+    return _format(cfg, results, dry_run, multi)
+
+
+def _format(cfg: Config, results: list[CourseRes], dry_run: bool, multi: bool) -> ToolResult:
+    verb = "받을 파일" if dry_run else "받은 파일"
+    total = sum(len(r.planned) for r in results)
+    skipped = [x for r in results for x in r.skipped]
+    if not multi:  # 한 과목: 예전과 같은 모양
+        if not results:
+            return ToolResult("새로 받을 파일이 없어요.")
+        r = results[0]
+        if r.note:
+            return ToolResult(f"{r.course.name}: {r.note}")
+        lines = [f"{r.course.name} {verb} {total}개:"] if total else [f"{r.course.name}: 새로 받을 파일이 없어요."]
+    else:  # 음성은 첫 줄만 읽으므로 첫 줄에 요약
+        n = sum(1 for r in results if r.planned)
+        lines = [f"{verb} {total}개 ({n}과목):"] if total else ["새로 받을 파일이 없어요."]
+    for r in results:
+        head = f"{r.course.name} " if multi else ""
+        for item, name, dest in r.planned:
+            lines.append(f"  [{head}{item.week}주차 {item.title}] {name}  ->  {dest.parent.relative_to(cfg.lectures_root)}")
+    if multi:
+        empty = [r.course.name for r in results if not r.planned and not r.note]
+        if empty:
+            lines.append(f"새 파일 없음: {', '.join(empty)}")
+        lines += [f"{r.course.name}: {r.note}" for r in results if r.note]
+    if skipped:
+        lines.append(f"(이미 있는 파일 {len(skipped)}개 건너뜀: {', '.join(skipped[:5])}{' …' if len(skipped) > 5 else ''})")
+    return ToolResult("\n".join(lines), changed=bool(total))
+
+
+def _run_course(
+    cfg: Config,
+    page,
+    course: Course,
+    week: int | None,
+    all_weeks: bool,
+    dry_run: bool,
+    cache: dict[str, list[str]],
+    todo: list[tuple[Item, str, Path]] | None = None,
+) -> CourseRes:
+    """todo를 주면(미리보기에서 정해 둔 목록) 그 항목만 열어 그 파일만 받는다."""
     course_dir = cfg.semester_dir / course.folder
     have = _existing_names(course_dir)
-    with open_context(headless=True) as ctx:
-        page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        if not ensure_login(page):
-            return ToolResult(
-                "사이버캠퍼스 로그인에 실패했어요. 계정을 저장하지 않았거나 비밀번호가 바뀌었으면 "
-                "터미널에서 `python -m karen.lms setpw`, 아니면 `python -m karen.lms login` 후 다시 시켜주세요."
-            )
-        if not _open_course(page, course):
-            return ToolResult(f"사이버캠퍼스 강의실에서 '{course.name}' 과목을 찾지 못했어요.")
+    res = CourseRes(course)
+    if not _open_course(page, course):
+        res.note = "사이버캠퍼스 강의실에서 과목을 찾지 못했어요."
+        return res
+    wanted: dict[str, set[str]] | None = None
+    use_cache, latest = False, 0
+    if todo is not None:
+        items = list({it.row_id: it for it, _, _ in todo}.values())
+        wanted = {}
+        for it, name, _ in todo:
+            wanted.setdefault(it.row_id, set()).add(name)
+    else:
         items = _list_items(page)
         if not items:
-            return ToolResult(f"{course.name} 강의수강에 [자료] 항목이 없어요.")
+            res.note = "강의수강에 [자료] 항목이 없어요."
+            return res
+        latest = max(i.week for i in items)
         if week is not None:
             items = [i for i in items if i.week == week]
             if not items:
-                return ToolResult(f"{course.name} {week}주차에는 [자료]가 없어요.")
+                res.note = f"{week}주차에는 [자료]가 없어요."
+                return res
         elif not all_weeks:
-            latest = max(i.week for i in items)
             items = [i for i in items if i.week == latest]
+        use_cache = all_weeks and week is None
 
-        planned: list[tuple[Item, int, str, Path]] = []  # (항목, 링크순번, 파일명, 저장경로)
-        skipped: list[str] = []
-        for n, item in enumerate(items):
-            try:
-                fr = _open_item(page, item)
-            except Exception:
-                _open_course(page, course)  # 모달 등으로 막히면 페이지를 다시 열고 한 번 더
-                fr = _open_item(page, item)
-            links = fr.locator("a[data-act=downloadFile]")
-            for k in range(links.count()):
-                name = links.nth(k).inner_text().strip()
-                if name in have:
-                    skipped.append(name)
-                    continue
-                sub = _subdir(cfg, course, name)
-                dest = (course_dir / sub / name) if sub else (course_dir / name)
-                if dry_run:
-                    planned.append((item, k, name, dest))
-                    continue
+    for item in items:
+        ck = f"{course.name}|{item.row_id}"
+        if use_cache and item.week <= latest - FRESH_WEEKS and ck in cache and all(n in have for n in cache[ck]):
+            res.skipped += cache[ck]  # 지난 주차이고 파일도 다 있음 → 열어 볼 필요 없음
+            continue
+        try:
+            fr = _open_item(page, item)
+        except Exception:
+            _open_course(page, course)  # 모달 등으로 막히면 페이지를 다시 열고 한 번 더
+            fr = _open_item(page, item)
+        links = fr.locator("a[data-act=downloadFile]")
+        names = [links.nth(k).inner_text().strip() for k in range(links.count())]
+        cache[ck] = names
+        for k, name in enumerate(names):
+            if name in have:
+                res.skipped.append(name)
+                continue
+            if wanted is not None and name not in wanted.get(item.row_id, ()):
+                continue  # 미리보기 뒤에 새로 올라온 파일은 확인받지 않았으니 받지 않음
+            sub = _subdir(cfg, course, name)
+            dest = (course_dir / sub / name) if sub else (course_dir / name)
+            if not dry_run:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 with page.expect_download(timeout=120_000) as dl:
                     links.nth(k).click()
                 dl.value.save_as(str(dest))
                 have.add(name)
-                planned.append((item, k, name, dest))
-            if n < len(items) - 1:
-                _open_course(page, course)  # 다음 항목은 깨끗한 페이지에서
-
-    verb = "받을 파일" if dry_run else "받은 파일"
-    lines = [f"{course.name} {verb} {len(planned)}개:"] if planned else [f"{course.name}: 새로 받을 파일이 없어요."]
-    for item, _, name, dest in planned:
-        lines.append(f"  [{item.week}주차 {item.title}] {name}  ->  {dest.parent.relative_to(cfg.lectures_root)}")
-    if skipped:
-        lines.append(f"(이미 있는 파일 {len(skipped)}개 건너뜀: {', '.join(skipped[:5])}{' …' if len(skipped) > 5 else ''})")
-    return ToolResult("\n".join(lines), changed=bool(planned))
+            res.planned.append((item, name, dest))
+        _close_item(page)
+    return res
 
 
 @tool(
     name="lms_download",
     description=(
         "충남대 사이버캠퍼스(LMS)의 강의수강 페이지에서 주차별 강의자료 첨부파일(pdf 등)을 내려받아 과목 폴더에 저장한다. "
-        "주차를 말하지 않으면 가장 최근 주차, '전체/다'라고 하면 모든 주차 중 아직 없는 파일만 받는다."
+        "주차를 말하지 않으면 가장 최근 주차, '전체/다'라고 하면 모든 주차 중 아직 없는 파일만 받는다. "
+        "과목을 말하지 않으면 등록된 모든 과목을 훑는다."
     ),
     parameters={
-        "course": {"type": "string", "description": "과목명(줄임말 가능, 예: 컴구, 알고리즘)"},
+        "course": {"type": "string", "description": "과목명(줄임말 가능, 예: 컴구, 알고리즘). 말하지 않았으면 생략(전체 과목)."},
         "week": {"type": "integer", "description": "특정 주차 번호(예: 13). 말하지 않았으면 생략."},
         "all_weeks": {"type": "boolean", "description": "모든 주차 자료를 받으라고 했으면 true."},
     },
-    required=["course"],
+    required=[],
     confirm=True,
 )
-def lms_download(course: str, week: int | None = None, all_weeks: bool = False, dry_run: bool = False) -> ToolResult:
+def lms_download(course: str | None = None, week: int | None = None, all_weeks: bool = False, dry_run: bool = False) -> ToolResult:
     from .lecture_watch import is_watching  # 순환 import 피하려고 여기서
 
     if is_watching():
         return ToolResult("강의를 틀어 두는 동안은 같은 크롬 프로필을 써서 자료를 받을 수 없어요. 시청이 끝난 뒤 다시 시켜주세요.")
     cfg = load_config()
-    c = resolve_course(cfg, course)
-    if c is None:
-        names = ", ".join(x.name for x in cfg.courses)
-        return ToolResult(f"'{course}' 과목을 모르겠어요. 등록된 과목: {names}")
+    if course and course.strip():
+        c = resolve_course(cfg, course)
+        if c is None:
+            names = ", ".join(x.name for x in cfg.courses)
+            return ToolResult(f"'{course}' 과목을 모르겠어요. 등록된 과목: {names}")
+        courses = [c]
+    else:
+        courses = list(cfg.courses)
     try:
-        return _run(cfg, c, week, all_weeks, dry_run)
+        return _run(cfg, courses, week, all_weeks, dry_run)
     except Exception as e:
         return ToolResult(f"사이버캠퍼스 작업 중 오류: {type(e).__name__}: {e}")

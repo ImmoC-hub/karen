@@ -86,6 +86,7 @@ class KarenGUI:
         self.prev_fg = 0
         self.q: queue.Queue = queue.Queue()
         self.state = "loading"
+        self.progress = ""  # 도구가 알려주는 진행 상황(있으면 상태 줄에 대신 표시)
         self.level = 0.0
         self.target_level = 0.0
         self.visible = False
@@ -391,12 +392,15 @@ class KarenGUI:
             self.open_menu()
         elif kind == "state":
             self.state = v
+            self.progress = ""
             if v == "listening":
                 self.heard_text, self.lines = "", []
             if v in ("loading", "listening", "thinking"):
                 self.show()
             if v == "idle":
                 self.hide_at = max(self.hide_at, now + self.hide_after)
+        elif kind == "progress":  # 오래 걸리는 도구의 진행 상황 ('알고리즘 확인 중 (2/7)')
+            self.progress = str(v or "")
         elif kind == "level":
             self.target_level = float(v or 0.0)
         elif kind == "heard":
@@ -441,6 +445,8 @@ class KarenGUI:
         if self.pending:
             self.btns.pack(fill="x", padx=S(10), pady=(S(2), S(6)), before=self.bottom)
         status = "확인해 주세요" if self.pending else STATUS.get(self.state, "")
+        if self.progress and not self.pending:
+            status = self.progress
         if tts.busy() and self.state in ("idle", "thinking") and not self.pending:
             status = "말하는 중…"
         self.status.configure(text=status)

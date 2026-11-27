@@ -4,6 +4,8 @@
 - 영상은 Panopto 임베드다. Panopto가 사캠 SSO 로그인 팝업을 띄우면 저장된 계정으로 처리한다.
 - 정상 속도(1배속)로 재생한다. 진도 인정은 실제 시청 시간 기준이므로 빨리 감지 않는다.
 - 백그라운드 스레드에서 돌고, 화면에 보이는 크롬 창으로 재생한다(헤드리스는 재생·진도 기록이 불안정).
+  [watch] new_desktop(기본 true)이면 새 가상 데스크톱을 만들어 그 위에서 크롬을 켜고, 사용자는 원래 데스크톱에 남긴다.
+- 과목을 안 말하면 등록된 모든 과목의 미완료 영상을 차례로 본다.
 - capture=True면 영상마다 슬라이드 PDF를 만든다. 모니터를 찍지 않고 크롬에게 Panopto 영역 그림을 받으므로
   창이 다른 가상 데스크톱에 있거나 가려져 있어도 된다.
 - 같은 크롬 프로필을 쓰므로 시청 중에는 lms_download 를 할 수 없다.
@@ -23,6 +25,7 @@ from ..config import Course, load_config
 from ..lms.auth import get_credentials
 from ..lms.browser import ensure_login, open_context, save_cookies
 from ..registry import ToolResult, tool
+from ..winutil import new_desktop, previous_desktop
 from .lms_download import _open_course
 from .organize_files import resolve_course
 
@@ -198,11 +201,13 @@ def _dump_debug(ctx) -> str:
 
 
 class Watcher:
-    def __init__(self, course: Course, week: int | None, capture: bool, mute: bool):
-        self.course = course
+    def __init__(self, courses: Course | list[Course], week: int | None, capture: bool, mute: bool, own_desktop: bool = False):
+        self.courses = [courses] if isinstance(courses, Course) else list(courses)
+        self.course = self.courses[0]  # 지금 보고 있는 과목 (여러 과목이면 바뀜)
         self.week = week
         self.capture = capture
         self.mute = mute
+        self.own_desktop = own_desktop  # True면 새 가상 데스크톱에 크롬 창을 띄우고 사용자는 원래 데스크톱에 남김
         self.log: list[str] = []
         self.current: str | None = None
         self.pos: tuple[float, float] | None = None  # (현재 초, 전체 초)
@@ -225,8 +230,12 @@ class Watcher:
     def running(self) -> bool:
         return self._thread.is_alive()
 
+    @property
+    def label(self) -> str:
+        return self.course.name if len(self.courses) == 1 else f"전체 {len(self.courses)}과목"
+
     def status(self) -> str:
-        head = f"{self.course.name} 영상 {self.done}/{self.total}개 완료"
+        head = f"{self.label} 영상 {self.done}/{self.total}개 완료"
         if self.current:
             if self.pos and self.pos[1] > 0:
                 t, d = self.pos
@@ -239,40 +248,67 @@ class Watcher:
     # ---- 스레드 본체 ----
     def _run(self) -> None:
         args = ["--autoplay-policy=no-user-gesture-required"] + (["--mute-audio"] if self.mute else [])
+        multi = len(self.courses) > 1
         try:
-            with open_context(headless=False, args=args) as ctx:
+            if self.own_desktop:
+                new_desktop()  # 크롬은 지금 이 새 데스크톱에서 켜진다
+            try:
+                ctx_cm = open_context(headless=False, args=args)
+                ctx = ctx_cm.__enter__()
+            finally:
+                if self.own_desktop:
+                    previous_desktop()  # 창이 뜬 뒤엔 사용자를 원래 데스크톱으로 돌려보낸다
+            try:
                 page = ctx.pages[0] if ctx.pages else ctx.new_page()
                 self.attach(ctx, page)
                 if not ensure_login(page):
                     self.log.append("사이버캠퍼스 로그인 실패. `python -m karen.lms setpw`로 계정을 확인해 주세요.")
                     return
-                if not _open_course(page, self.course):
-                    self.log.append(f"강의실에서 '{self.course.name}'을 찾지 못했어요.")
-                    return
-                todo, skipped = list_videos(page, self.week)
-                self.total = len(todo)
-                if skipped:
-                    self.log.append(f"기간 밖이라 건너뜀 {len(skipped)}개: " + ", ".join(skipped[:3]) + (" …" if len(skipped) > 3 else ""))
-                if not todo:
+                # 과목별로 볼 영상을 먼저 모아 전체 개수를 정한다
+                plan: list[tuple[Course, Video]] = []
+                skipped_all: list[str] = []
+                for c in self.courses:
+                    if self._stop.is_set():
+                        return
+                    self.course = c
+                    if not _open_course(page, c):
+                        self.log.append(f"강의실에서 '{c.name}'을 찾지 못했어요.")
+                        continue
+                    todo, skipped = list_videos(page, self.week)
+                    plan += [(c, v) for v in todo]
+                    skipped_all += [f"{c.name} {s}" if multi else s for s in skipped]
+                self.total = len(plan)
+                if skipped_all:
+                    self.log.append(
+                        f"기간 밖이라 건너뜀 {len(skipped_all)}개: " + ", ".join(skipped_all[:3]) + (" …" if len(skipped_all) > 3 else "")
+                    )
+                if not plan:
                     self.log.append("지금 볼 수 있는 미완료 영상이 없어요.")
                     return
-                for i, v in enumerate(todo):
+                for c, v in plan:
                     if self._stop.is_set():
                         break
-                    if i > 0:
-                        _open_course(page, self.course)
-                    self.current = f"{v.week}주차 {v.title}"
+                    self.course = c
+                    _open_course(page, c)  # 영상마다 깨끗한 강의수강 화면에서 시작
+                    self.current = f"{c.name + ' ' if multi else ''}{v.week}주차 {v.title}"
                     ok, why = self._watch_one(ctx, page, v)
                     self.log.append(f"{'완료' if ok else '실패'}: {self.current}{'' if ok else ' (' + why + ')'}")
                     if ok:
                         self.done += 1
                 self.current = None
                 if not self._stop.is_set():
-                    _open_course(page, self.course)
-                    left, _ = list_videos(page, self.week)
-                    still = [x.title for x in left if x.row_id in {v.row_id for v in todo}]
-                    if still:
-                        self.log.append(f"사캠에 아직 미완료로 표시된 영상: {', '.join(still)}")
+                    ids = {c.name: {v.row_id for cc, v in plan if cc is c} for c in self.courses}
+                    for c in self.courses:
+                        if not ids[c.name]:
+                            continue
+                        self.course = c
+                        _open_course(page, c)
+                        left, _ = list_videos(page, self.week)
+                        still = [x.title for x in left if x.row_id in ids[c.name]]
+                        if still:
+                            self.log.append(f"사캠에 아직 미완료로 표시된 영상: {', '.join((c.name + ' ' if multi else '') + t for t in still)}")
+            finally:
+                ctx_cm.__exit__(None, None, None)
         except Exception as e:
             self.log.append(f"오류: {type(e).__name__}: {e}")
         finally:
@@ -286,7 +322,7 @@ class Watcher:
 
     def summary(self) -> str:
         """끝났을 때 알릴 말. 음성은 첫 줄만 읽으므로 핵심을 첫 줄에."""
-        name = self.course.name
+        name = self.label
         if self.total == 0:
             why = self.log[-1] if self.log else "볼 영상이 없어요."
             return f"{name} 강의 시청을 못 했어요. {why}"
@@ -523,33 +559,39 @@ def is_watching() -> bool:
     name="start_watch_lecture",
     description=(
         "충남대 사이버캠퍼스 강의수강의 미완료 동영상 강의를 차례로 끝까지 재생(출석용 시청)한다. "
-        "학습 기간이 지금인 영상만 본다. '블체프 강의 틀어줘', '시프 13주차 영상 봐줘', '캡처하면서 강의 돌려줘'."
+        "학습 기간이 지금인 영상만 본다. 과목을 말하지 않으면 등록된 모든 과목을 훑는다. "
+        "'블체프 강의 틀어줘', '시프 13주차 영상 봐줘', '캡처하면서 강의 돌려줘', '강의 다 틀어줘'."
     ),
     parameters={
-        "course": {"type": "string", "description": "과목명(줄임말 가능, 예: 블체프, 시프)"},
+        "course": {"type": "string", "description": "과목명(줄임말 가능, 예: 블체프, 시프). 말하지 않았으면 생략(전체 과목)."},
         "week": {"type": "integer", "description": "특정 주차만 볼 때 주차 번호. 말하지 않았으면 생략."},
         "capture": {"type": "boolean", "description": "보는 동안 슬라이드를 캡처해 PDF로 만들라고 했으면 true."},
     },
-    required=["course"],
+    required=[],
 )
-def start_watch_lecture(course: str, week: int | None = None, capture: bool = False) -> ToolResult:
+def start_watch_lecture(course: str | None = None, week: int | None = None, capture: bool = False) -> ToolResult:
     global _active
     if is_watching():
         return ToolResult("이미 강의를 틀어 두고 있어요. '시청 상태'로 확인하거나 '시청 그만'이라고 해주세요.")
     cfg = load_config()
-    c = resolve_course(cfg, course)
-    if c is None:
-        names = ", ".join(x.name for x in cfg.courses)
-        return ToolResult(f"'{course}' 과목을 모르겠어요. 등록된 과목: {names}")
+    if course and course.strip():
+        c = resolve_course(cfg, course)
+        if c is None:
+            names = ", ".join(x.name for x in cfg.courses)
+            return ToolResult(f"'{course}' 과목을 모르겠어요. 등록된 과목: {names}")
+        courses = [c]
+    else:
+        courses = list(cfg.courses)
     if get_credentials() is None:
         return ToolResult("사캠 계정이 저장돼 있지 않아요. 터미널에서 `python -m karen.lms setpw` 먼저 해주세요.")
     from .. import io as kio  # 이 파일의 io(표준 라이브러리)와 구분
 
-    _active = Watcher(c, week, capture, bool(cfg.watch.get("mute", True)))
+    _active = Watcher(courses, week, capture, bool(cfg.watch.get("mute", True)), bool(cfg.watch.get("new_desktop", True)))
     _active.on_end = lambda msg: kio.say(msg)  # main이 나중에 바꿔 끼운 say도 쓰이게  # 다 보면 먼저 말 걸기 (화면 출력 + 음성 + 로그)
     _active.start()
     what = f"{week}주차" if week else "지금 기간인"
-    return ToolResult(f"{c.name} {what} 미완료 영상을 크롬 창에서 틀기 시작할게요. 진행은 '시청 상태'로 물어봐 주세요.")
+    where = "새 데스크톱 창에서" if _active.own_desktop else "크롬 창에서"
+    return ToolResult(f"{_active.label} {what} 미완료 영상을 {where} 틀기 시작할게요. 진행은 '시청 상태'로 물어봐 주세요.")
 
 
 @tool(name="watch_lecture_status", description="틀어 둔 사캠 강의 시청이 어디까지 됐는지 알려준다. '시청 상태', '강의 다 봤어?'.")

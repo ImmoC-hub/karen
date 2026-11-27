@@ -82,6 +82,39 @@ def windows() -> list[Win]:
     return out
 
 
+_VK_CONTROL, _VK_LWIN, _VK_D, _VK_LEFT = 0x11, 0x5B, 0x44, 0x25
+
+
+def _hotkey(*vks: int) -> None:
+    """키 조합을 눌렀다 뗀다(SendInput). 예: Ctrl+Win+D."""
+    def ev(vk: int, up: bool) -> None:
+        flags = 0x0002 if up else 0  # KEYEVENTF_KEYUP
+        if vk in (_VK_LEFT,):
+            flags |= 0x0001  # KEYEVENTF_EXTENDEDKEY (화살표)
+        user32.keybd_event(vk, 0, flags, 0)
+
+    for vk in vks:
+        ev(vk, False)
+    for vk in reversed(vks):
+        ev(vk, True)
+
+
+def new_desktop() -> None:
+    """새 가상 데스크톱을 만들고 그리로 넘어간다(Ctrl+Win+D). 이 뒤에 켜는 창은 그 데스크톱에 뜬다."""
+    import time
+
+    _hotkey(_VK_CONTROL, _VK_LWIN, _VK_D)
+    time.sleep(1.2)  # 전환 애니메이션
+
+
+def previous_desktop() -> None:
+    """한 칸 왼쪽 데스크톱(원래 쓰던 곳)으로 돌아온다(Ctrl+Win+←)."""
+    import time
+
+    _hotkey(_VK_CONTROL, _VK_LWIN, _VK_LEFT)
+    time.sleep(0.8)
+
+
 def foreground() -> Win | None:
     h = user32.GetForegroundWindow()
     return _info(h) if h else None
