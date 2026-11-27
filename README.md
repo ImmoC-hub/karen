@@ -53,7 +53,7 @@ python -m karen.main           # 텍스트만
   - 트레이 아이콘이 `^` 안에 숨어 있으면 작업 표시줄로 한 번 끌어다 놓으면 계속 보임
 - 코파일럿 키(Win+Shift+F23)는 Karen이 실행 중일 때만 가로채고, Windows 검색은 열리지 않음
 - 녹음은 30초가 지나면 자동으로 끝남
-- 음성 대답은 Windows 한국어 음성(Heami). 끄려면 `--no-tts`
+- 음성 대답은 오프라인 Supertonic-3 한국어 음성(F1, 모델은 `data/tts/supertonic3`). 모델이 없으면 Windows 음성(Heami). 끄려면 `--no-tts`
 - 강의 캡처는 강의 중인 브라우저 창만 찍고, PDF에서 주소창·사이드바는 자동으로 잘라냄 (`[capture] mode`, `auto_crop`)
 
 ## 도구
