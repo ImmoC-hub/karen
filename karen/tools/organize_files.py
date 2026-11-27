@@ -98,7 +98,7 @@ def organize_files(course: str | None = None, dry_run: bool = False) -> ToolResu
         target = resolve_course(cfg, course)
         if target is None:
             names = ", ".join(c.name for c in cfg.courses)
-            return ToolResult(f"'{course}' 과목을 모르겠어요. 등록된 과목: {names}")
+            return ToolResult(f"'{course}' 과목을 모르겠어요. 등록된 과목: {names}", ok=False)
 
     moves, left = _plan(cfg, target)
     if not moves:

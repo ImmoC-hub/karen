@@ -76,7 +76,7 @@ def save_skill(
     sk = skills.Skill(name=name.strip(), description=description.strip(), triggers=list(triggers or [name]), steps=calls)
     errs = skills.validate_steps(calls)
     if errs:
-        return ToolResult("스킬을 저장할 수 없어요:\n  " + "\n  ".join(errs))
+        return ToolResult("스킬을 저장할 수 없어요:\n  " + "\n  ".join(errs), ok=False)
     exists = skills.find(sk.name) is not None
     preview = skills.describe(sk)
     if dry_run:
@@ -104,7 +104,7 @@ def delete_skill(name: str, dry_run: bool = False) -> ToolResult:
     s = skills.find(name)
     if s is None or s.path is None:
         names = ", ".join(k.name for k in skills.load_all()) or "없음"
-        return ToolResult(f"'{name}' 스킬이 없어요. 저장된 스킬: {names}")
+        return ToolResult(f"'{name}' 스킬이 없어요. 저장된 스킬: {names}", ok=False)
     if dry_run:
         return ToolResult("삭제할 스킬:\n" + skills.describe(s), changed=True)
     trash = skills.SKILLS_DIR / "_deleted"  # 완전 삭제 대신 휴지통 폴더로 이동

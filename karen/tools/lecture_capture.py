@@ -110,7 +110,7 @@ class Capturer:
         self._stop.set()
         self._thread.join(timeout=10)
         if self.error:
-            return ToolResult(f"캡처 중 오류: {self.error} (저장된 장면 {len(self.frames)}장은 {self.workdir}에 있어요)")
+            return ToolResult(f"캡처 중 오류: {self.error} (저장된 장면 {len(self.frames)}장은 {self.workdir}에 있어요)", ok=False)
         return frames_to_pdf(self.frames, self.out_pdf, self.workdir, self.auto_crop)
 
 
@@ -118,7 +118,7 @@ def frames_to_pdf(frames: list[Path], out_pdf: Path, workdir: Path, auto_crop: b
     """저장된 장면 이미지들을 PDF 한 개로 묶고 작업 폴더를 지운다."""
     if not frames:
         shutil.rmtree(workdir, ignore_errors=True)
-        return ToolResult("저장된 장면이 없어요. 화면이 계속 바뀌었거나 캡처 시간이 너무 짧았어요.")
+        return ToolResult("저장된 장면이 없어요. 화면이 계속 바뀌었거나 캡처 시간이 너무 짧았어요.", ok=False)
     box = _auto_crop_box(frames) if auto_crop else None
     imgs = [Image.open(p).convert("RGB") for p in frames]
     if box:
@@ -181,7 +181,7 @@ def start_lecture_capture(course: str, week: int | None = None) -> ToolResult:
     c = resolve_course(cfg, course)
     if c is None:
         names = ", ".join(x.name for x in cfg.courses)
-        return ToolResult(f"'{course}' 과목을 모르겠어요. 등록된 과목: {names}")
+        return ToolResult(f"'{course}' 과목을 모르겠어요. 등록된 과목: {names}", ok=False)
     label = f"{week}주차" if week else time.strftime("%m%d_%H%M")
     out = _unique(cfg.semester_dir / c.folder / f"{c.name}_{label}_강의캡쳐.pdf")
     region, where = None, "모니터 전체"

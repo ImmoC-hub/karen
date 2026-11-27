@@ -13,6 +13,7 @@ from typing import Any, Callable
 class ToolResult:
     text: str
     changed: bool = False  # dry_run일 때 "실제로 바뀔 게 있는가"
+    ok: bool = True  # False면 실패 — 창에 붉은 글씨로 뜨고 작업 이력에 실패로 남음
 
 
 @dataclass

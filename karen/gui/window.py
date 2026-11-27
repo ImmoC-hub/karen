@@ -4,6 +4,7 @@
 - 대기: 줄이 거의 평평하게 숨 쉼        - 듣는 중: 마이크 크기만큼 출렁임
 - 생각 중: 혹 하나가 좌우로 훑음         - 말하는 중: 크게 진동
 들은 말과 캐런의 대답이 글자로 보이고, 확인이 필요하면 [예]/[아니오] 버튼이 뜬다.
+도구가 실패하면 그 이유가 붉은 글씨로 뜬다.
 한동안 조용하면 저절로 숨는다. 오른쪽 클릭 → 숨기기/종료.
 
 창이 떠 있는 동안(그때만) 키보드:
@@ -26,7 +27,7 @@ from .. import quick, tts
 from ..hotkey import KeyGate
 from .face import FaceMixin
 from .panel import PanelMixin
-from .theme import BG, BORDER, BTN, BTN_HOT, DIM, FONT, GLOW2, GREEN, SCAN, SCREEN, STATUS, TEXT, USER
+from .theme import BG, BORDER, BTN, BTN_HOT, DIM, ERR, FONT, GLOW2, GREEN, SCAN, SCREEN, STATUS, TEXT, USER
 from .winapi import HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, _work_area, setup_toolwindow, user32
 
 
@@ -49,6 +50,7 @@ class KarenGUI(PanelMixin, FaceMixin):
         self.hide_at = 0.0
         self.pending: tuple[threading.Event, dict] | None = None
         self.heard_text = ""
+        self.error_text = ""  # 가장 최근 실패 메시지 (붉은 글씨). 새 명령을 시작하면 지움
         self.lines: list[str] = []
         self.t0 = time.time()
         self._fade_id = 0
@@ -85,6 +87,7 @@ class KarenGUI(PanelMixin, FaceMixin):
         wrap = self.fw
         self.heard = tk.Label(body, fg=USER, bg=BG, font=(FONT, 9), wraplength=wrap, justify="left", anchor="w")
         self.reply = tk.Label(body, fg=TEXT, bg=BG, font=(FONT, 10), wraplength=wrap, justify="left", anchor="w")
+        self.errlbl = tk.Label(body, fg=ERR, bg=BG, font=(FONT, 10), wraplength=wrap, justify="left", anchor="w")
         self.btns = tk.Frame(body, bg=BG)
         self._button("예", True).pack(side="left", expand=True, fill="x", padx=(0, S(4)))
         self._button("아니오", False).pack(side="left", expand=True, fill="x", padx=(S(4), 0))
@@ -161,7 +164,7 @@ class KarenGUI(PanelMixin, FaceMixin):
             self.state = v
             self.progress = ""
             if v == "listening":
-                self.heard_text, self.lines = "", []
+                self.heard_text, self.lines, self.error_text = "", [], ""
             if v in ("loading", "listening", "thinking"):
                 self.show()
             if v == "idle":
@@ -172,8 +175,14 @@ class KarenGUI(PanelMixin, FaceMixin):
             self.target_level = float(v or 0.0)
         elif kind == "heard":
             self.heard_text = f"“{v}”" if v else "(아무 말도 못 들었어요)"
-            self.lines = []  # 새 명령 (글자 입력은 'listening'을 안 거침)
+            self.lines, self.error_text = [], ""  # 새 명령 (글자 입력은 'listening'을 안 거침)
             self.show()
+        elif kind == "error":  # 도구 실패: 붉은 글씨로, 일반 대답보다 조금 더 오래 보임
+            shown = [ln for ln in str(v).splitlines() if ln.strip() and not ln.lstrip().startswith("→")]
+            if shown:
+                self.error_text = "\n".join(shown)[:400]
+                self.show()
+                self.hide_at = max(self.hide_at, now + max(self.hide_after, len(shown[0]) * 0.15 + 8))
         elif kind == "say":
             shown = [ln for ln in str(v).splitlines() if ln.strip() and not ln.lstrip().startswith("→")]
             if shown:
@@ -201,7 +210,7 @@ class KarenGUI(PanelMixin, FaceMixin):
 
     def _relayout(self) -> None:
         S = self.px
-        for w in (self.heard, self.reply, self.btns):
+        for w in (self.heard, self.reply, self.errlbl, self.btns):
             w.pack_forget()
         if self.heard_text:
             self.heard.configure(text=self.heard_text)
@@ -209,6 +218,9 @@ class KarenGUI(PanelMixin, FaceMixin):
         if self.lines:
             self.reply.configure(text="\n".join(self.lines))
             self.reply.pack(fill="x", padx=S(11), pady=(0, S(6)), before=self.bottom)
+        if self.error_text:
+            self.errlbl.configure(text=self.error_text)
+            self.errlbl.pack(fill="x", padx=S(11), pady=(0, S(6)), before=self.bottom)
         if self.pending:
             self.btns.pack(fill="x", padx=S(10), pady=(S(2), S(6)), before=self.bottom)
         status = "확인해 주세요" if self.pending else STATUS.get(self.state, "")

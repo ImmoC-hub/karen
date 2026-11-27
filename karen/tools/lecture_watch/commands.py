@@ -1,6 +1,9 @@
 """시청 도구(음성 명령 진입점): 시작 / 상태 / 중지, 종료 시 정리."""
 from __future__ import annotations
 
+import time
+
+from ... import history
 from ...config import load_config
 from ...lms.auth import get_credentials
 from ...registry import ToolResult, tool
@@ -37,16 +40,24 @@ def start_watch_lecture(course: str | None = None, week: int | None = None, capt
         c = resolve_course(cfg, course)
         if c is None:
             names = ", ".join(x.name for x in cfg.courses)
-            return ToolResult(f"'{course}' 과목을 모르겠어요. 등록된 과목: {names}")
+            return ToolResult(f"'{course}' 과목을 모르겠어요. 등록된 과목: {names}", ok=False)
         courses = [c]
     else:
         courses = list(cfg.courses)
     if get_credentials() is None:
-        return ToolResult("사캠 계정이 저장돼 있지 않아요. 터미널에서 `python -m karen.lms setpw` 먼저 해주세요.")
+        return ToolResult("사캠 계정이 저장돼 있지 않아요. 터미널에서 `python -m karen.lms setpw` 먼저 해주세요.", ok=False)
     from ... import io as kio  # 이 파일의 io(표준 라이브러리)와 구분
 
     _active = Watcher(courses, week, capture, bool(cfg.watch.get("mute", True)), bool(cfg.watch.get("new_desktop", True)))
-    _active.on_end = lambda msg: kio.say(msg)  # main이 나중에 바꿔 끼운 say도 쓰이게  # 다 보면 먼저 말 걸기 (화면 출력 + 음성 + 로그)
+    started = time.time()
+    w = _active
+
+    def on_end(msg: str) -> None:  # 다 보면 먼저 말 걸기 (화면 출력 + 음성 + 로그). 실패가 있으면 붉은 글씨
+        history.record("start_watch_lecture", {"course": course, "week": week, "capture": capture},
+                       not w.failed, msg, time.time() - started)
+        (kio.error if w.failed else kio.say)(msg)  # main이 나중에 바꿔 끼운 say도 쓰이게 io 모듈로 부름
+
+    _active.on_end = on_end
     _active.start()
     what = f"{week}주차" if week else "지금 기간인"
     where = "새 데스크톱 창에서" if _active.own_desktop else "크롬 창에서"

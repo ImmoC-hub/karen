@@ -9,6 +9,7 @@ SCAN = "#030803"
 TEXT = "#c9f7d4"
 USER = "#7fd8ff"
 DIM = "#4f8a5e"
+ERR = "#ff5c5c"  # 실패·오류 메시지
 BTN = "#0f2a17"
 BTN_HOT = "#1d4d2a"
 FONT = "Malgun Gothic"

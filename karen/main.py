@@ -4,37 +4,58 @@ import argparse
 import json
 import sys
 import threading
+import time
 import traceback
 
-from . import io, registry, skills, tools  # noqa: F401  (tools import = 도구 등록)
+from . import history, io, registry, skills, tools  # noqa: F401  (tools import = 도구 등록)
 from .config import load_config
+from .registry import ToolResult
 from .router import make_router
+
+
+def _exec(tool, call, **extra) -> ToolResult:
+    """도구 한 번 실행. 예외는 실패 결과(ok=False)로 바꿔서 다음 단계가 계속되게 한다."""
+    try:
+        return tool.fn(**call.args, **extra)
+    except Exception as e:
+        traceback.print_exc()
+        return ToolResult(f"{call.name} 실패: {type(e).__name__}: {e}", ok=False)
+
+
+def _done(call, res: ToolResult, t0: float) -> None:
+    """결과를 작업 이력에 남기고 보여준다. 실패면 붉은 글씨(io.error)."""
+    history.record(call.name, call.args, res.ok, res.text, time.time() - t0)
+    (io.say if res.ok else io.error)(res.text)
 
 
 def run_calls(calls) -> None:
     for call in calls:
         if not registry.has(call.name):
-            io.say(f"(알 수 없는 도구: {call.name})")
+            io.error(f"(알 수 없는 도구: {call.name})")
             continue
         if call.name == "run_skill":  # 스킬은 단계들로 펼쳐서 실행
             sk = skills.find(call.args.get("name", ""))
             if sk is None:
-                io.say(f"'{call.args.get('name')}' 스킬이 없어요.")
+                io.error(f"'{call.args.get('name')}' 스킬이 없어요.")
                 continue
             io.say(f"⚡ 스킬 '{sk.name}' 실행 ({len(sk.steps)}단계)")
             run_calls(sk.steps)  # 단계 안에 run_skill은 저장 단계에서 막혀 있어 무한반복 없음
             continue
         tool = registry.get(call.name)
         io.say(f"→ {call.name}({json.dumps(call.args, ensure_ascii=False)})")
+        t0 = time.time()
         if tool.confirm:
-            preview = tool.fn(**call.args, dry_run=True)
-            io.say(preview.text)
-            if not preview.changed:
+            preview = _exec(tool, call, dry_run=True)
+            if not preview.ok or not preview.changed:  # 실패했거나 할 일이 없음 → 여기서 끝
+                _done(call, preview, t0)
                 continue
+            io.say(preview.text)
             if not io.confirm("실행할까요?"):
+                history.record(call.name, call.args, True, "취소", time.time() - t0)
                 io.say("취소했어요.")
                 continue
-        io.say(tool.fn(**call.args).text)
+            t0 = time.time()
+        _done(call, _exec(tool, call), t0)
 
 
 def handle(router, text: str) -> None:
@@ -65,7 +86,7 @@ def loop(router, hint: str) -> None:
                     handle(router, text)
             except Exception as e:  # 한 명령이 실패해도 Karen은 계속 듣기
                 traceback.print_exc()
-                io.say(f"오류가 났어요: {e}")
+                io.error(f"오류가 났어요: {e}")
 
 
 def shutdown() -> None:
@@ -146,7 +167,7 @@ def gui_main(cfg, args) -> None:
             loop(router, call)
         except Exception as e:
             traceback.print_exc()
-            io.say(f"시작하지 못했어요: {e}")
+            io.error(f"시작하지 못했어요: {e}")
 
     threading.Thread(target=worker, daemon=True).start()
     try:

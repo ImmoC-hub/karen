@@ -31,6 +31,8 @@ python -m karen.main           # 텍스트만
   - 코파일럿 키: 누르면 바로 듣기, 다시 누르면 끝 (조용해져도 끝남)
   - **코파일럿 키 빠르게 두 번 = 끄기**: 하던 말을 끊고 창을 숨김. 백그라운드에선 계속 대기라 "캐런"이나 코파일럿 키로 다시 켜짐 (완전 종료는 트레이/오른쪽 클릭 → Karen 종료)
   - **Esc = 끄기** (창이 떠 있을 때): 코파일럿 키 두 번과 같음. 입력창·빠른 실행 목록이 떠 있으면 Esc는 그것만 닫음
+  - **실패하면 붉은 글씨**: 도구가 실패하면(예외, 로그인 실패, 못 본 영상 등) 이유가 창에 빨갛게 뜸. 새 명령을 시작하면 지워짐
+  - 모든 도구 실행은 `data/history.log`에 한 줄(JSON: 시각·도구·인자·성공 여부·걸린 시간·결과)씩 남음. 실패도 같이 남아서 나중에 확인 가능 (1MB가 넘으면 최근 1000줄만 남김)
   - 창이 숨어 있는 동안(꺼진 상태)은 말하지 않음 — 시작 인사, 강의 시청 끝 알림 등은 창에 글자로만 뜸. 부르거나 일하는 중에만 음성 대답
   - 호출어가 잘 안 먹으면 `data/wake.log`에 들은 말·소리 크기·판정이 남음 (`[wake] min_level`, `max_no_speech`, `min_logprob`으로 조정)
   - 캐런 창이 떠 있는 동안(그때만) 키보드 — 창이 숨어 있을 땐 Enter/Ctrl이 평소대로 동작
@@ -79,6 +81,7 @@ python -m karen.main           # 텍스트만
 
 ## 도구 추가하는 법
 1. `karen/tools/새도구.py`에 함수를 만들고 `@tool(name, description, parameters)`를 붙인다. 반환값은 `ToolResult`.
+   실패는 예외를 던지거나 `ToolResult(..., ok=False)`로 돌려주면 붉은 글씨 + 이력에 실패로 남는다.
 2. 파일을 옮기거나 지우는 도구라면 `confirm=True`로 하고, 함수가 `dry_run` 인자를 받게 한다.
 3. `karen/tools/__init__.py`에 import 한 줄을 추가한다.
 
@@ -96,12 +99,11 @@ python -m karen.main           # 텍스트만
   - 컨트롤 빠른 실행: 비슷한 기능끼리 묶고, 과목별로 하는 작업은 과목 번호를 누르면 옆에 세부 목록이 펼쳐지는 식으로 정리
 - [ ] **사캠 전체 확인이 너무 오래 걸림**: "전체 확인"은 7과목 × 전 주차 자료를 항목마다 열어 보는 데다, 미리보기(dry-run)와 실제 실행으로 두 번 돈다. 과목별 병렬화, 미리보기 결과 재사용, 진행 상황 음성 안내 검토
 - [ ] **마감 알림**: 사캠 과제·퀴즈·영상 마감을 읽어 "이번 주 마감 뭐 있어?"에 답하고, 마감 하루 전이면 창에 알림
-- [ ] **작업 이력과 실패 알림**: 도구 실행 결과를 `data/history.log`에 남기고 "방금 뭐 했어?"로 조회. 시청·다운로드가 중간에 실패하면 이유와 함께 알림
 - [ ] **세션 만료 자동 복구**: 시청 도중 로그인이 풀리면 저장된 계정으로 다시 로그인하고 이어서 진행
 - [ ] **테스트 추가**: 라우터 도구 선택(`bench.py`를 회귀 테스트로), 파일 정리·되돌리기, `list_videos`를 자동 테스트로 (아래 '자동화할 수 있는 것' 참고)
 
 ## 코드 구조
-- `karen/main.py` 진입점 · `voice.py`/`stt.py`/`tts.py` 음성 · `router.py` 도구 고르기 · `registry.py` 도구 등록
+- `karen/main.py` 진입점 · `voice.py`/`stt.py`/`tts.py` 음성 · `router.py` 도구 고르기 · `registry.py` 도구 등록 · `history.py` 작업 이력
 - `karen/gui/` 캐런 창: `window.py`(본체) · `panel.py`(입력창·빠른 실행) · `face.py`(얼굴 그리기) · `winapi.py` · `theme.py`
 - `karen/tools/lecture_watch/` 강의 시청: `watcher.py`(시청 본체) · `panopto.py`(플레이어·로그인 헬퍼) · `videos.py`(영상 목록) · `commands.py`(음성 도구)
 - `karen/tools/` 나머지 도구: `lms_download.py`, `lecture_capture.py`, `organize_files.py`, `skill_tools.py`

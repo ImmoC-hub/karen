@@ -151,7 +151,8 @@ def _run(cfg: Config, courses: list[Course], week: int | None, all_weeks: bool, 
             if not ensure_login(page):
                 return ToolResult(
                     "사이버캠퍼스 로그인에 실패했어요. 계정을 저장하지 않았거나 비밀번호가 바뀌었으면 "
-                    "터미널에서 `python -m karen.lms setpw`, 아니면 `python -m karen.lms login` 후 다시 시켜주세요."
+                    "터미널에서 `python -m karen.lms setpw`, 아니면 `python -m karen.lms login` 후 다시 시켜주세요.",
+                    ok=False,
                 )
             for n, course in enumerate(courses, 1):  # 과목을 안 말했으면 전부 한 브라우저로 훑는다
                 _progress(f"{course.name} {'확인' if dry_run else '받는'} 중 ({n}/{len(courses)})")
@@ -179,7 +180,7 @@ def _format(cfg: Config, results: list[CourseRes], dry_run: bool, multi: bool) -
             return ToolResult("새로 받을 파일이 없어요.")
         r = results[0]
         if r.note:
-            return ToolResult(f"{r.course.name}: {r.note}")
+            return ToolResult(f"{r.course.name}: {r.note}", ok="오류" not in r.note and "찾지 못" not in r.note)
         lines = [f"{r.course.name} {verb} {total}개:"] if total else [f"{r.course.name}: 새로 받을 파일이 없어요."]
     else:  # 음성은 첫 줄만 읽으므로 첫 줄에 요약
         n = sum(1 for r in results if r.planned)
@@ -195,7 +196,7 @@ def _format(cfg: Config, results: list[CourseRes], dry_run: bool, multi: bool) -
         lines += [f"{r.course.name}: {r.note}" for r in results if r.note]
     if skipped:
         lines.append(f"(이미 있는 파일 {len(skipped)}개 건너뜀: {', '.join(skipped[:5])}{' …' if len(skipped) > 5 else ''})")
-    return ToolResult("\n".join(lines), changed=bool(total))
+    return ToolResult("\n".join(lines), changed=bool(total), ok=not any(r.note and "오류" in r.note for r in results))
 
 
 def _run_course(
@@ -288,17 +289,17 @@ def lms_download(course: str | None = None, week: int | None = None, all_weeks: 
     from .lecture_watch import is_watching  # 순환 import 피하려고 여기서
 
     if is_watching():
-        return ToolResult("강의를 틀어 두는 동안은 같은 크롬 프로필을 써서 자료를 받을 수 없어요. 시청이 끝난 뒤 다시 시켜주세요.")
+        return ToolResult("강의를 틀어 두는 동안은 같은 크롬 프로필을 써서 자료를 받을 수 없어요. 시청이 끝난 뒤 다시 시켜주세요.", ok=False)
     cfg = load_config()
     if course and course.strip():
         c = resolve_course(cfg, course)
         if c is None:
             names = ", ".join(x.name for x in cfg.courses)
-            return ToolResult(f"'{course}' 과목을 모르겠어요. 등록된 과목: {names}")
+            return ToolResult(f"'{course}' 과목을 모르겠어요. 등록된 과목: {names}", ok=False)
         courses = [c]
     else:
         courses = list(cfg.courses)
     try:
         return _run(cfg, courses, week, all_weeks, dry_run)
     except Exception as e:
-        return ToolResult(f"사이버캠퍼스 작업 중 오류: {type(e).__name__}: {e}")
+        return ToolResult(f"사이버캠퍼스 작업 중 오류: {type(e).__name__}: {e}", ok=False)

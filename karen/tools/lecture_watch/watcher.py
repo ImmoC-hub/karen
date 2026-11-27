@@ -149,6 +149,13 @@ class Watcher:
                 except Exception:
                     pass
 
+    @property
+    def failed(self) -> bool:
+        """끝났을 때 실패로 알릴지(붉은 글씨): 로그인 실패·오류, 못 본 영상, 사캠에 미완료로 남은 영상이 있으면 True.
+        '볼 영상이 없음'은 실패가 아니다."""
+        bad = ("실패:", "오류:", "사이버캠퍼스 로그인 실패", "사캠에 아직 미완료", "강의실에서 ")
+        return any(x.startswith(bad) for x in self.log) or (self.total > 0 and self.done < self.total)
+
     def summary(self) -> str:
         """끝났을 때 알릴 말. 음성은 첫 줄만 읽으므로 핵심을 첫 줄에."""
         name = self.label

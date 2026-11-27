@@ -13,7 +13,7 @@ from .config import ROOT
 
 LOG = ROOT / "data" / "karen.log"
 _listeners: list = []  # say() 내용을 받아갈 곳 (트레이 툴팁 등)
-_events: list = []  # emit(kind, value) 를 받아갈 곳 (GUI 창). kind: state/level/heard/say
+_events: list = []  # emit(kind, value) 를 받아갈 곳 (GUI 창). kind: state/level/heard/say/error
 
 
 def subscribe(fn) -> None:
@@ -42,21 +42,26 @@ def _log(text: str) -> None:
         pass
 
 
-def say(text: str) -> None:
+def say(text: str, error: bool = False) -> None:
+    """error=True면 실패 알림: 로그에 [오류]로 남고 GUI에는 붉은 글씨(emit 'error')로 뜬다."""
     if not text:
         return
     try:
         print(text, flush=True)
     except (UnicodeEncodeError, OSError, AttributeError):  # pythonw(콘솔 없음)일 때
         pass
-    _log(text)
+    _log(("[오류] " if error else "") + text)
     tts.speak(text)
-    emit("say", text)
+    emit("error" if error else "say", text)
     for fn in _listeners:
         try:
             fn(text)
         except Exception:
             pass
+
+
+def error(text: str) -> None:
+    say(text, error=True)
 
 
 def confirm_console(question: str) -> bool:
