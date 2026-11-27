@@ -465,7 +465,10 @@ class Watcher:
                         pass
                 if max_seconds is not None and t - first_t >= max_seconds:
                     return True, f"{t - first_t:.0f}초 재생 확인 (전체 {d / 60:.0f}분)"
-                if st["ended"] or (d > 0 and t >= d - 1.5):
+                # 끝나면 Panopto가 0:00 시작 화면으로 돌아감 → 3초 간격이라 끝 순간을 놓칠 수 있으니
+                # '끝 근처까지 봤는데 앞으로 되돌아감'도 끝으로 본다 (안 그러면 재생 버튼을 눌러 처음부터 다시 봄)
+                wrapped = d > 0 and last_t >= d - 30 and t < last_t - 10
+                if st["ended"] or wrapped or (d > 0 and t >= d - 1.5):
                     self._stop.wait(5)  # 마지막 진도 전송 여유
                     self._finish_study(page)
                     return True, ""
@@ -478,7 +481,7 @@ class Watcher:
                             self.log.append(f"재생 버튼 누름 ({how})")
                 elif col is not None and col.due():  # 재생 중일 때만 슬라이드 캡처
                     self._grab(page, col)
-                if t > last_t + 0.5:
+                if abs(t - last_t) > 0.5:  # 앞으로든 뒤로든(이어 보기·되감기) 움직였으면 멈춘 게 아님
                     last_t, last_move = t, time.time()
             else:
                 # "Click to sign in and play video" 버튼: 진짜 클릭이어야 로그인 팝업이 열린다(자동 팝업은 브라우저가 막음)
