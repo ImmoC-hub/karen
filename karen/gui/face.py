@@ -24,15 +24,19 @@ class FaceMixin:
                 self.root.after(16, step)
             elif then_hide:
                 user32.ShowWindow(self.hwnd, SW_HIDE)
+                if self.full:  # 다음엔 다시 작은 창부터
+                    self.full = False
+                    self._relayout()
 
         step()
 
     def _draw(self) -> None:
         c, w, h = self.face, self.fw, self.fh
         cy, t, S = h / 2, time.time() - self.t0, self.px
+        h = int(self.fh * 0.4) if self.full else S(100)  # 파형 진폭 기준
         self.level += (self.target_level - self.level) * 0.35
         st, speaking = self.state, tts.busy()
-        n, pad = 80, S(10)
+        n, pad = (160, S(30)) if self.full else (80, S(10))
         pts: list[float] = []
         for i in range(n):
             x = i / (n - 1)
@@ -50,6 +54,9 @@ class FaceMixin:
                 y = h * 0.025 * env * math.sin(x * 9 + t * 1.6)
             pts += [pad + x * (w - 2 * pad), cy + y]
         c.delete("wave")
-        for width, col in ((S(10), GLOW1), (S(5), GLOW2), (max(2, S(2.4)), GREEN)):
+        k = 2.5 if self.full else 1
+        for width, col in ((S(10 * k), GLOW1), (S(5 * k), GLOW2), (max(2, S(2.4 * k)), GREEN)):
             c.create_line(*pts, fill=col, width=width, smooth=True, capstyle="round", joinstyle="round",
                           tags="wave")
+        if c.find_withtag("ui"):
+            c.tag_lower("wave", "ui")  # 말풍선·글자가 파형 위에

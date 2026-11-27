@@ -104,6 +104,7 @@ class VoiceInput:
                 return item
             if self._pressed():
                 self._flush()  # 키로 부른 경우는 지금부터 듣기
+                io.emit("voice", False)  # 키로 부름 → 작은 창 (전체화면은 음성 호출만)
                 return None
             try:
                 b = self.audio.get(timeout=0.1)
@@ -134,6 +135,7 @@ class VoiceInput:
                 continue  # 받아쓰는 동안 쌓인 소리도 그대로 이어서 확인
             # 호출됨: 받아쓰는 동안 쌓인 소리는 "캐런, (잠깐 쉬고) 명령"의 명령 부분일 수 있어 남겨 둠
             rest = text[m.end():].strip(" ,.!?~")
+            io.emit("voice", True)  # 목소리로 부름 → 화면 전체를 캐런이 채움
             if len(rest) < 2:
                 return None
             # 명령까지 같이 말함 → 과목명 힌트를 넣어 정확하게 다시 받아씀

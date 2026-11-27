@@ -5,7 +5,7 @@ import time
 import tkinter as tk
 
 from .. import quick
-from .theme import BG, BORDER, BTN, BTN_HOT, DIM, FONT, GLOW2, GREEN, SCREEN, TEXT
+from .theme import BG, BTN, BTN_HOT, DIM, FONT, GREEN, SCREEN, TEXT, UBORDER, UTEXT
 from .winapi import (HWND_TOPMOST, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
                      _force_foreground, _work_area, setup_toolwindow, user32)
 
@@ -17,23 +17,22 @@ class PanelMixin:
         p = self.panel = tk.Toplevel(self.root)
         p.overrideredirect(True)
         p.attributes("-topmost", True)
-        p.configure(bg=BORDER)
-        self.PW = self.W  # 캐런 창과 같은 너비
+        p.configure(bg=UBORDER)
+        self.PW = self.px(340)
         body = tk.Frame(p, bg=BG)
         body.pack(fill="both", expand=True, padx=1, pady=1)
         head = tk.Frame(body, bg=BG)
         head.pack(fill="x", padx=S(10), pady=(S(7), S(5)))
-        tk.Label(head, text="KAREN", fg=GREEN, bg=BG, font=("Consolas", 9, "bold")).pack(side="left")
-        self.ptitle = tk.Label(head, fg=DIM, bg=BG, font=(FONT, 8))
-        self.ptitle.pack(side="left", padx=(S(8), 0))
+        self.ptitle = tk.Label(head, fg=UBORDER, bg=BG, font=(FONT, 9, "bold"))
+        self.ptitle.pack(side="left")
         close = tk.Label(head, text="✕", fg=DIM, bg=BG, font=("Segoe UI", 9), cursor="hand2")
         close.pack(side="right")
         close.bind("<Button-1>", lambda e: self.close_panel())
         self.pcontent = tk.Frame(body, bg=BG)
         self.pcontent.pack(fill="x")
-        self.entry = tk.Entry(self.pcontent, bg=SCREEN, fg=TEXT, insertbackground=GREEN, relief="flat",
-                              font=(FONT, 11), highlightthickness=1, highlightbackground=GLOW2,
-                              highlightcolor=GREEN)
+        self.entry = tk.Entry(self.pcontent, bg=SCREEN, fg=UTEXT, insertbackground=UTEXT, relief="flat",
+                              font=(FONT, 11), highlightthickness=1, highlightbackground=UBORDER,
+                              highlightcolor=UTEXT)
         for key in ("<Return>", "<KP_Enter>"):
             self.entry.bind(key, lambda e: self._submit())
         self.entry.bind("<Escape>", lambda e: self.close_panel())
@@ -59,8 +58,12 @@ class PanelMixin:
         h = self.panel.winfo_reqheight()
         _, _, right, bottom = _work_area()
         m = self.px(14)
-        x = right - self.W - m
-        y = bottom - self.root.winfo_reqheight() - m - self.px(8) - h
+        if self.full:  # 전체화면이면 화면 아래 가운데
+            x = (self.fw - self.PW) // 2
+            y = self.fh - h - self.px(40)
+        else:
+            x = right - self.PW - m
+            y = bottom - self.root.winfo_reqheight() - m - self.px(8) - h
         self.panel.geometry(f"{self.PW}x{h}+{x}+{y}")
         # 처음 한 번은 Tk가 위치를 무시하고 (0,0)에 둬서 직접도 옮김
         user32.SetWindowPos(self.phwnd, HWND_TOPMOST, x, y, self.PW, h, SWP_NOACTIVATE)
@@ -79,7 +82,7 @@ class PanelMixin:
         self.entry.delete(0, "end")
         self.entry.insert(0, text)
         self.entry.icursor(len(text) if cursor is None else cursor)
-        self.ptitle.configure(text="글자로 말하기")
+        self.ptitle.configure(text="나 · 글자로 말하기")
         self.phint.configure(text="Enter 보내기 · Esc 닫기")
         self._place_panel()
         user32.ShowWindow(self.phwnd, SW_SHOW)

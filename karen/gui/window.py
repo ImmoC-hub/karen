@@ -18,6 +18,7 @@ Tk는 메인 스레드에서만 만질 수 있어서, 다른 스레드는 post()
 """
 from __future__ import annotations
 
+import math
 import queue
 import threading
 import time
@@ -27,7 +28,8 @@ from .. import quick, tts
 from ..hotkey import KeyGate
 from .face import FaceMixin
 from .panel import PanelMixin
-from .theme import BG, BORDER, BTN, BTN_HOT, DIM, ERR, FONT, GLOW2, GREEN, SCAN, SCREEN, STATUS, TEXT, USER
+from .theme import (BG, BTN, BTN_HOT, BORDER, DIM_ON_DESKTOP, ERR, KEY, FONT, GREEN, SCAN, SCREEN, STATUS, TEXT,
+                    UBORDER, UTEXT)
 from .winapi import HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, _work_area, setup_toolwindow, user32
 
 
@@ -60,39 +62,29 @@ class KarenGUI(PanelMixin, FaceMixin):
         root.overrideredirect(True)
         root.attributes("-topmost", True)
         root.attributes("-alpha", 0.0)
-        root.configure(bg=BORDER)
+        root.configure(bg=KEY)  # 말풍선·이름이 올라갈 위쪽과 화면 바깥 모서리는 투명
+        root.attributes("-transparentcolor", KEY)
         self.s = root.winfo_fpixels("1i") / 96.0  # 화면 배율
         S = self.px
-        self.W = S(340)
-        self.fw, self.fh = self.W - S(22), S(92)
+        self.cw, self.ch = S(300), S(140)  # 평소(작은 창) 화면 크기
+        self.fw, self.fh = self.cw, self.ch
+        self.W = self.fw
+        self.TOP_MAX = S(900)
+        self.full = False  # 음성으로 부르면 True: 작업표시줄까지 포함해 데스크톱 전체를 채움
+        self._mode_built = None
 
-        body = tk.Frame(root, bg=BG)
-        body.pack(fill="both", expand=True, padx=1, pady=1)
+        # 위: 이름·단축키·말풍선 (투명 배경, 내용만큼만 높이가 늘어남)
+        self.top = tk.Canvas(root, width=self.W, height=S(30), bg=KEY, highlightthickness=0)
+        self.top.pack()
+        self.top.tag_bind("btn_x", "<Button-1>", lambda e: self.hide())
 
-        head = tk.Frame(body, bg=BG)
-        head.pack(fill="x", padx=S(10), pady=(S(7), 0))
-        tk.Label(head, text="KAREN", fg=GREEN, bg=BG, font=("Consolas", 9, "bold")).pack(side="left")
-        self.status = tk.Label(head, text=STATUS["loading"], fg=DIM, bg=BG, font=(FONT, 8))
-        self.status.pack(side="left", padx=(S(8), 0))
-        close = tk.Label(head, text="✕", fg=DIM, bg=BG, font=("Segoe UI", 9), cursor="hand2")
-        close.pack(side="right")
-        close.bind("<Button-1>", lambda e: self.hide())
-
-        self.face = tk.Canvas(body, width=self.fw, height=self.fh, bg=SCREEN, highlightthickness=1,
-                              highlightbackground=GLOW2)
-        self.face.pack(padx=S(10), pady=(S(6), S(8)))
-        for y in range(0, self.fh, max(3, S(3))):  # 옛날 모니터 주사선 느낌
-            self.face.create_line(0, y, self.fw, y, fill=SCAN)
-
-        wrap = self.fw
-        self.heard = tk.Label(body, fg=USER, bg=BG, font=(FONT, 9), wraplength=wrap, justify="left", anchor="w")
-        self.reply = tk.Label(body, fg=TEXT, bg=BG, font=(FONT, 10), wraplength=wrap, justify="left", anchor="w")
-        self.errlbl = tk.Label(body, fg=ERR, bg=BG, font=(FONT, 10), wraplength=wrap, justify="left", anchor="w")
-        self.btns = tk.Frame(body, bg=BG)
-        self._button("예", True).pack(side="left", expand=True, fill="x", padx=(0, S(4)))
-        self._button("아니오", False).pack(side="left", expand=True, fill="x", padx=(S(4), 0))
-        self.bottom = tk.Frame(body, bg=BG, height=S(4))
-        self.bottom.pack(fill="x")
+        # 아래: 검은 화면 하나 (작은 창은 모서리 둥글게). 화면 전체가 캐런의 얼굴(녹색 줄)
+        self.face = tk.Canvas(root, width=self.fw, height=self.fh, bg=KEY, highlightthickness=0)
+        self.face.pack()
+        self.face.tag_bind("btn_x", "<Button-1>", lambda e: self.hide())
+        for tag, fn in (("btn_yes", lambda e: self._answer(True)), ("btn_no", lambda e: self._answer(False))):
+            self.face.tag_bind(tag, "<Button-1>", fn)
+        self._apply_mode()
 
         self.menu = tk.Menu(root, tearoff=0, bg=BG, fg=TEXT, activebackground=BTN_HOT, activeforeground=GREEN)
         self.menu.add_command(label="숨기기", command=self.hide)
@@ -101,7 +93,7 @@ class KarenGUI(PanelMixin, FaceMixin):
 
         root.update()  # 한 번 그려야 실제 창 핸들이 생김
         self.hwnd = user32.GetAncestor(root.winfo_id(), 2)  # GA_ROOT
-        setup_toolwindow(self.hwnd, noactivate=True)
+        setup_toolwindow(self.hwnd, noactivate=True, bare=True)
         user32.ShowWindow(self.hwnd, SW_HIDE)
         self._build_panel()
         self.gate = KeyGate(lambda k, v: self.post("key", (k, v))).start()
@@ -109,14 +101,6 @@ class KarenGUI(PanelMixin, FaceMixin):
 
     def px(self, v: float) -> int:
         return int(round(v * self.s))
-
-    def _button(self, text: str, value: bool) -> tk.Label:
-        b = tk.Label(self.btns, text=text, fg=GREEN, bg=BTN, font=(FONT, 10, "bold"),
-                     pady=self.px(5), cursor="hand2")
-        b.bind("<Button-1>", lambda e: self._answer(value))
-        b.bind("<Enter>", lambda e: b.configure(bg=BTN_HOT))
-        b.bind("<Leave>", lambda e: b.configure(bg=BTN))
-        return b
 
     # --- 다른 스레드에서 부르는 것 ---
     def post(self, kind: str, value=None) -> None:
@@ -169,6 +153,8 @@ class KarenGUI(PanelMixin, FaceMixin):
                 self.show()
             if v == "idle":
                 self.hide_at = max(self.hide_at, now + self.hide_after)
+        elif kind == "voice":  # 목소리로 부름(True) → 화면 전체를 캐런이 채움 / 키로 부름(False) → 작은 창
+            self.full = bool(v)
         elif kind == "progress":  # 오래 걸리는 도구의 진행 상황 ('알고리즘 확인 중 (2/7)')
             self.progress = str(v or "")
         elif kind == "level":
@@ -208,36 +194,135 @@ class KarenGUI(PanelMixin, FaceMixin):
         self.hide_at = time.time() + self.hide_after
         self._relayout()
 
+    @staticmethod
+    def _round_pts(x0, y0, x1, y1, r) -> list:
+        return [x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1, x1 - r, y1, x0 + r, y1,
+                x0, y1, x0, y1 - r, x0, y0 + r, x0, y0]
+
+    def _apply_mode(self) -> None:
+        """작은 창 ↔ 전체화면 모양 바꾸기 (화면 그림·크기를 새로 만듦)."""
+        if self._mode_built == self.full:
+            return
+        self._mode_built = self.full
+        S, c = self.px, self.face
+        c.delete("all")
+        if self.full:
+            self.fw, self.fh = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)  # 주 모니터 전체(작업표시줄 포함)
+            self.top.pack_forget()
+            c.configure(width=self.fw, height=self.fh, bg=SCREEN)
+            c.create_rectangle(0, 0, self.fw, self.fh, fill=SCREEN, outline="")
+            r = 0
+        else:
+            self.fw, self.fh = self.cw, self.ch
+            c.configure(width=self.fw, height=self.fh, bg=KEY)
+            self.top.pack(before=c)
+            r = S(14)
+            c.create_polygon(*self._round_pts(1, 1, self.fw - 1, self.fh - 1, r), smooth=True, fill=SCREEN,
+                             outline=BORDER, width=2)
+        self.W = self.fw
+        self.top.configure(width=self.W)
+        for y in range(S(3), self.fh - S(2), max(3, S(3))):  # 옛날 모니터 주사선 (둥근 모서리 안쪽에만)
+            d = min(y, self.fh - y)
+            inset = 0 if self.full else (3 if d >= r else r - math.sqrt(max(r * r - (r - d) ** 2, 0)) + 3)
+            c.create_line(inset, y, self.fw - inset, y, fill=SCAN)
+
+    def _measure(self, c, text: str, font, wrap: int) -> tuple[int, int]:
+        i = c.create_text(0, 0, text=text, font=font, width=wrap, anchor="nw")
+        x0, y0, x1, y1 = c.bbox(i)
+        c.delete(i)
+        return x1 - x0, y1 - y0
+
+    def _bubble(self, c, items: list[tuple[str, str]], border: str, side: str, y: int) -> int:
+        """말풍선 하나. items=[(글, 글자색)]. side 'l'(캐런)/'r'(나). y=풍선 위쪽 끝.
+        꼬리는 아래(캐런 쪽)를 가리킴. 꼬리 끝의 y를 돌려줌."""
+        S, full = self.px, self.full
+        font, pad, gap, tail = (FONT, 14 if full else 10), S(9), S(4), S(10)
+        margin = int(self.W * 0.2) if full else S(12)
+        wrap = (int(self.W * 0.36) if full else self.W - S(28)) - 2 * pad
+        budget = (int(self.fh * 0.3) if full else S(170)) - 2 * pad
+        texts, h, w = [], 0, 0
+        for text, col in items:
+            while True:
+                tw, th = self._measure(c, text, font, wrap)
+                if h + th <= budget or len(text) < 12:
+                    break
+                text = text[: int(len(text) * 0.8)].rstrip() + "…"
+            h += th + (gap if texts else 0)
+            texts.append((text, col, th))
+            w = max(w, tw)
+        bw, bh = w + 2 * pad, h + 2 * pad
+        x0 = margin if side == "l" else self.W - margin - bw
+        x1 = x0 + bw
+        y0, y1 = y, y + bh
+        pts = self._round_pts(x0, y0, x1, y1, S(10))
+        c.create_polygon(*pts, smooth=True, fill=SCREEN, outline=border, width=2, tags="ui")
+        tx = (x0 + S(24)) if side == "l" else (x1 - S(24))
+        d = S(5) if side == "l" else -S(5)
+        c.create_polygon(tx - S(7), y1 - 1, tx + S(7), y1 - 1, tx + d, y1 + tail, fill=SCREEN, outline="", tags="ui")
+        c.create_line(tx - S(7), y1, tx + d, y1 + tail, tx + S(7), y1, fill=border, width=2, tags="ui")
+        cy = y0 + pad
+        for text, col, th in texts:
+            c.create_text(x0 + pad, cy, text=text, font=font, fill=col, width=wrap, anchor="nw", tags="ui")
+            cy += th + gap
+        return y1 + tail
+
     def _relayout(self) -> None:
-        S = self.px
-        for w in (self.heard, self.reply, self.errlbl, self.btns):
-            w.pack_forget()
-        if self.heard_text:
-            self.heard.configure(text=self.heard_text)
-            self.heard.pack(fill="x", padx=S(11), pady=(0, S(4)), before=self.bottom)
-        if self.lines:
-            self.reply.configure(text="\n".join(self.lines))
-            self.reply.pack(fill="x", padx=S(11), pady=(0, S(6)), before=self.bottom)
-        if self.error_text:
-            self.errlbl.configure(text=self.error_text)
-            self.errlbl.pack(fill="x", padx=S(11), pady=(0, S(6)), before=self.bottom)
-        if self.pending:
-            self.btns.pack(fill="x", padx=S(10), pady=(S(2), S(6)), before=self.bottom)
+        self._apply_mode()
+        f, S, full = self.face, self.px, self.full
+        t = f if full else self.top  # 전체화면이면 말풍선·글씨도 검은 화면 위에, 아니면 본체 위 투명 영역에
+        self.top.delete("ui")
+        f.delete("ui")
         status = "확인해 주세요" if self.pending else STATUS.get(self.state, "")
         if self.progress and not self.pending:
             status = self.progress
         if tts.busy() and self.state in ("idle", "thinking") and not self.pending:
             status = "말하는 중…"
-        self.status.configure(text=status)
+        # 이름·단축키 (투명 배경 위에 글씨만). 전체화면에서는 검은 바탕에 초록줄(과 말풍선)만
+        if full:
+            y = int(self.fh * 0.08)
+        else:
+            t.configure(height=self.TOP_MAX)
+            ox, oy = S(12), S(4)
+            t.create_text(ox, oy, text="KAREN", fill=GREEN, font=("Consolas", 11, "bold"), anchor="nw", tags="ui")
+            st = t.create_text(ox, oy + S(22), text=status, fill=DIM_ON_DESKTOP, font=(FONT, 9), anchor="nw",
+                               width=self.W - 2 * ox, tags="ui")  # 단축키 안내 (길면 줄바꿈)
+            t.create_text(self.W - ox, oy, text="✕", fill=DIM_ON_DESKTOP, font=("Segoe UI", 10), anchor="ne",
+                          tags=("ui", "btn_x"))
+            y = t.bbox(st)[3] + S(6)
+        if self.heard_text and full:  # 내 말풍선 (오른쪽, 파형 아래)
+            self._bubble(t, [(self.heard_text, UTEXT)], UBORDER, "r", int(self.fh * 0.7))
+        elif self.heard_text:
+            y = self._bubble(t, [(self.heard_text, UTEXT)], UBORDER, "r", y) + S(2)
+        items = [("\n".join(self.lines), GREEN)] if self.lines else []
+        if self.error_text:
+            items.append((self.error_text, ERR))
+        if items:  # 캐런 말풍선 (왼쪽 → 꼬리가 캐런을 가리킴)
+            y = self._bubble(t, items, ERR if self.error_text and not self.lines else GREEN, "l",
+                             int(self.fh * 0.12) if full else y)
+        if not full:
+            t.configure(height=y)
+        if self.pending:  # [예]/[아니오] (화면 아래쪽)
+            W, H = self.fw, self.fh
+            bh, gap, bw = S(26), S(8), S(110)
+            by = H - (S(60) if full else S(10))
+            for i, (label, tag) in enumerate((("예", "btn_yes"), ("아니오", "btn_no"))):
+                x0 = W // 2 - bw - gap // 2 + i * (bw + gap)
+                f.create_rectangle(x0, by - bh, x0 + bw, by, fill=BTN, outline=GREEN, width=2, tags=("ui", tag))
+                f.create_text(x0 + bw // 2, by - bh // 2, text=label, fill=GREEN, font=(FONT, 10, "bold"),
+                              tags=("ui", tag))
         self._place()
         self._sync_gate()
 
     def _place(self) -> None:
         self.root.update_idletasks()
         h = self.root.winfo_reqheight()
-        _, _, right, bottom = _work_area()
-        m = self.px(14)
-        self.root.geometry(f"{self.W}x{h}+{right - self.W - m}+{bottom - h - m}")
+        if self.full:  # 작업표시줄 포함 화면 전체
+            self.root.geometry(f"{self.fw}x{self.fh}+0+0")
+            user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+        else:
+            _, _, right, bottom = _work_area()
+            m = self.px(14)
+            self.root.geometry(f"{self.W}x{h}+{right - self.W - m}+{bottom - h - m}")
         if self.mode is not None:  # 대답이 늘어 캐런 창이 커지면 위 패널도 따라 올라감
             self._place_panel()
 
@@ -282,6 +367,6 @@ class KarenGUI(PanelMixin, FaceMixin):
             if self.mode == "menu" and time.time() > self.menu_close_at:
                 self.close_panel()
             if (self.state == "idle" and not self.pending and self.mode is None and not speaking
-                    and not self._hovered() and time.time() > self.hide_at):
+                    and (self.full or not self._hovered()) and time.time() > self.hide_at):
                 self.hide()
         self.root.after(33 if self.visible else 100, self._tick)

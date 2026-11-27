@@ -34,13 +34,17 @@ def _force_foreground(hwnd: int) -> None:
             user32.AttachThreadInput(t_fg, t_me, False)
 
 
-def setup_toolwindow(hwnd: int, noactivate: bool = False) -> None:
+def setup_toolwindow(hwnd: int, noactivate: bool = False, bare: bool = False) -> None:
     """작업 표시줄에 안 뜨는 도구 창으로 만들고(선택: 포커스도 안 뺏게), Windows 11 둥근 모서리를 켠다."""
     ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
     ex |= WS_EX_TOOLWINDOW | (WS_EX_NOACTIVATE if noactivate else 0)
     user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex & ~WS_EX_APPWINDOW)
     try:
-        pref = ctypes.c_int(2)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), 4)
+        dwm = ctypes.windll.dwmapi
+        pref = ctypes.c_int(1 if bare else 2)  # bare: 창 자체는 안 둥글게 (모양은 직접 그림)
+        dwm.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), 4)
+        if bare:  # 윈도우가 그리는 테두리 없애기
+            none = ctypes.c_uint(0xFFFFFFFE)
+            dwm.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(none), 4)
     except Exception:
         pass
