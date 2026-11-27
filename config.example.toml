@@ -1,0 +1,87 @@
+# Karen 설정 예시 — config.toml 로 복사한 뒤 경로와 과목을 본인 것으로 고치세요
+
+[paths]
+downloads = 'C:\Users\<사용자>\Downloads'
+lectures_root = 'C:\Users\<사용자>\Documents\강의자료'
+semester = "2026-2"
+
+[router]
+# "api" = 학교 게이트웨이의 Claude, "local" = 내 PC의 Ollama 모델,
+# "auto" = API 먼저, 인터넷/키 문제면 로컬로 자동 전환
+backend = "auto"
+local_model = "qwen3.5:4b"
+local_base_url = "http://localhost:11434"
+# 학교 BAZE 게이트웨이 (Anthropic 호환 엔드포인트). 키는 환경변수 BAZE_API_KEY
+base_url = "https://factchat-cloud.mindlogic.ai/v1/gateway/claude"
+# 도구 선택만 시키므로 작고 빠른 모델이면 충분. 게이트웨이의 /models 목록에 있는 ID여야 함
+model = "claude-haiku-5-5"
+
+[stt]
+# faster-whisper 모델: tiny/base/small/medium. 첫 실행 때 모델을 내려받음 (small ≈ 460MB)
+model = "small"
+language = "ko"
+
+[capture]
+interval = 1.5            # 몇 초마다 화면을 확인할지
+change_threshold = 3.0    # 마지막 저장 장면과 이만큼 달라지면 새 장면 (0~255 평균 차이)
+stable_threshold = 1.0    # 직전 확인 때와 이 이하로 변했으면 '멈춘 화면' (전환 중 장면 제외)
+monitor = 1               # 캡처할 모니터 번호 (1 = 주 모니터)
+mode = "window"           # "window" = 강의 중인 브라우저 창만, "monitor" = 모니터 전체
+auto_crop = true          # PDF 만들 때 계속 그대로인 부분(주소창·사이드바)은 잘라냄
+# region = [0, 0, 1920, 1080]   # [left, top, width, height] 영상 영역만 캡처하고 싶을 때 주석 해제
+# 개인정보 보호: 기본은 모니터 전체가 찍히므로, 알림/메신저가 보일 수 있으면 region을 지정하세요.
+
+[watch]
+mute = true               # 강의 시청(start_watch_lecture) 때 소리 끄기. 들으면서 보려면 false
+
+[organize]
+# 이 시간(초)보다 최근에 수정된 파일은 다운로드 중일 수 있어 건너뜀
+min_age_seconds = 10
+skip_suffixes = [".crdownload", ".tmp", ".part", ".download"]
+# course를 지정했을 때, 파일명에 과목명이 없어도 이 확장자는 그 과목으로 분류
+lecture_suffixes = [".pdf", ".ppt", ".pptx", ".zip"]
+default_subdir = "Theory"
+
+# 파일명에 키워드가 있으면 해당 하위폴더로
+[organize.subdir_keywords]
+Practice = ["실습", "lab", "practice"]
+Homework = ["homework", "과제", "hw"]
+
+# 과목: folder는 학기 폴더 아래 상대경로, aliases는 파일명/음성 인식 결과 매칭용
+[[courses]]
+name = "객체지향설계"
+folder = "객체지향설계"
+aliases = ["객체지향", "객설", "OOD", "ood"]
+
+[[courses]]
+name = "블록체인개론"
+folder = "블록체인개론"
+aliases = ["블록체인개론", "블개론"]
+
+[[courses]]
+name = "블록체인프로그래밍"
+folder = "블록체인개론/블체프"
+default_subdir = ""
+aliases = ["블록체인프로그래밍", "블록체인 프로그래밍", "블체프"]
+
+[[courses]]
+name = "시스템프로그래밍"
+folder = "시스템프로그래밍"
+aliases = ["시스템프로그래밍", "시프", "sysp", "SysP"]
+
+[[courses]]
+name = "알고리즘"
+folder = "알고리즘/2026(메인 강의자료)"
+default_subdir = ""
+aliases = ["알고리즘", "algorithm"]
+
+[[courses]]
+name = "인문고전의철학적이해"
+folder = "인문고전의철학적이해"
+aliases = ["인문고전", "인고", "인문고전의 철학적 이해"]
+
+[[courses]]
+name = "컴퓨터구조"
+folder = "컴퓨터구조"
+default_subdir = ""
+aliases = ["컴퓨터구조", "컴구"]

@@ -1,0 +1,8 @@
+anthropic
+faster-whisper
+sounddevice
+numpy
+mss
+pillow
+playwright
+keyring

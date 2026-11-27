@@ -1,0 +1,153 @@
+"""다운로드 폴더의 강의자료를 과목 폴더로 옮긴다. 규칙 기반, 되돌리기 지원."""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import time
+from pathlib import Path
+
+from ..config import ROOT, Config, Course, load_config
+from ..registry import ToolResult, tool
+
+LOG = ROOT / "data" / "moves.jsonl"
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[\s_\-]+", "", s).lower()
+
+
+def resolve_course(cfg: Config, text: str) -> Course | None:
+    """text 안에 과목명/별칭이 있으면 그 과목. 여러 개면 가장 긴 별칭이 이긴다."""
+    t = _norm(text)
+    best: tuple[int, Course] | None = None
+    for c in cfg.courses:
+        for a in (c.name, *c.aliases):
+            na = _norm(a)
+            if na and na in t and (best is None or len(na) > best[0]):
+                best = (len(na), c)
+    return best[1] if best else None
+
+
+def _subdir(cfg: Config, course: Course, filename: str) -> str:
+    low = Path(filename).stem.lower()  # 확장자 제외 (hw가 .hwp에 걸리는 것 방지)
+    for sub, kws in cfg.subdir_keywords.items():
+        if any(k.lower() in low for k in kws):
+            return sub
+    return cfg.default_subdir if course.default_subdir is None else course.default_subdir
+
+
+def _unique(dst: Path) -> Path:
+    if not dst.exists():
+        return dst
+    i = 1
+    while True:
+        cand = dst.with_name(f"{dst.stem} ({i}){dst.suffix}")
+        if not cand.exists():
+            return cand
+        i += 1
+
+
+def _plan(cfg: Config, target: Course | None) -> tuple[list[tuple[Path, Path]], list[Path]]:
+    moves: list[tuple[Path, Path]] = []
+    left: list[Path] = []
+    now = time.time()
+    if not cfg.downloads.is_dir():
+        return moves, left
+    for f in sorted(cfg.downloads.iterdir()):
+        if not f.is_file() or f.name.startswith("."):
+            continue
+        if f.suffix.lower() in cfg.skip_suffixes or now - f.stat().st_mtime < cfg.min_age_seconds:
+            continue
+        course = resolve_course(cfg, f.stem)
+        if course is None and target is not None and f.suffix.lower() in cfg.lecture_suffixes:
+            course = target
+        if course is None:
+            left.append(f)
+            continue
+        if target is not None and course is not target:
+            left.append(f)  # 다른 과목 파일은 건드리지 않음
+            continue
+        dst_dir = cfg.semester_dir / course.folder
+        sub = _subdir(cfg, course, f.name)
+        if sub:
+            dst_dir = dst_dir / sub
+        moves.append((f, _unique(dst_dir / f.name)))
+    return moves, left
+
+
+@tool(
+    name="organize_files",
+    description=(
+        "다운로드 폴더에 있는 강의자료 파일(pdf, ppt, zip 등)을 과목별 강의자료 폴더로 옮겨 정리한다. "
+        "'다운로드 정리해줘', '다운로드 폴더 치워줘', '받은 파일 강의 폴더로 옮겨줘' 같은 요청. "
+        "course를 말하면 그 과목 자료만, 안 말하면 파일명에 과목명이 들어간 파일만 옮긴다."
+    ),
+    parameters={
+        "course": {
+            "type": "string",
+            "description": "정리할 과목명(줄임말 가능, 예: 컴구, 알고리즘). 특정 과목을 말하지 않았으면 생략.",
+        }
+    },
+    confirm=True,
+)
+def organize_files(course: str | None = None, dry_run: bool = False) -> ToolResult:
+    cfg = load_config()
+    target = None
+    if course:
+        target = resolve_course(cfg, course)
+        if target is None:
+            names = ", ".join(c.name for c in cfg.courses)
+            return ToolResult(f"'{course}' 과목을 모르겠어요. 등록된 과목: {names}")
+
+    moves, left = _plan(cfg, target)
+    if not moves:
+        msg = "옮길 강의자료가 없어요."
+        if left:
+            msg += f" (분류 못 한 파일 {len(left)}개는 그대로 둠)"
+        return ToolResult(msg)
+
+    lines = [f"{'옮길 파일' if dry_run else '옮긴 파일'} {len(moves)}개:"]
+    for src, dst in moves:
+        lines.append(f"  {src.name}  ->  {dst.parent.relative_to(cfg.lectures_root)}")
+    if left:
+        lines.append(f"(분류 못 한 파일 {len(left)}개는 그대로 둠)")
+    if dry_run:
+        return ToolResult("\n".join(lines), changed=True)
+
+    batch = int(time.time())
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    with open(LOG, "a", encoding="utf-8") as log:
+        for src, dst in moves:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src), str(dst))
+            log.write(json.dumps({"batch": batch, "src": str(src), "dst": str(dst)}, ensure_ascii=False) + "\n")
+    return ToolResult("\n".join(lines), changed=True)
+
+
+@tool(
+    name="undo_organize",
+    description="방금 한 파일 정리를 취소하고 파일들을 다운로드 폴더로 되돌린다.",
+)
+def undo_organize() -> ToolResult:
+    if not LOG.exists():
+        return ToolResult("되돌릴 기록이 없어요.")
+    rows = [json.loads(l) for l in LOG.read_text(encoding="utf-8").splitlines() if l.strip()]
+    if not rows:
+        return ToolResult("되돌릴 기록이 없어요.")
+    last = rows[-1]["batch"]
+    batch = [r for r in rows if r["batch"] == last]
+    restored = skipped = 0
+    for r in batch:
+        src, dst = Path(r["src"]), Path(r["dst"])
+        if dst.exists() and not src.exists():
+            shutil.move(str(dst), str(src))
+            restored += 1
+        else:
+            skipped += 1
+    rest = [r for r in rows if r["batch"] != last]
+    LOG.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rest), encoding="utf-8")
+    msg = f"{restored}개 되돌렸어요."
+    if skipped:
+        msg += f" ({skipped}개는 이미 옮겨졌거나 원래 자리에 파일이 있어 건너뜀)"
+    return ToolResult(msg, changed=restored > 0)

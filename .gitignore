@@ -1,0 +1,11 @@
+data/
+__pycache__/
+*.pyc
+
+# 개인 설정/비밀
+config.toml
+.claude/settings.local.json
+.venv/
+
+# 재생성 가능한 학습 데이터 (python finetune/gen_data.py)
+finetune/data/

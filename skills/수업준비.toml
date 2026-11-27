@@ -1,0 +1,11 @@
+# 예시 스킬 — 마음대로 고치거나 지워도 됩니다
+name = "수업준비"
+description = "알고리즘 최신 강의자료를 사이버캠퍼스에서 받고, 다운로드 폴더를 정리"
+triggers = ["수업 준비", "수업준비"]
+
+[[steps]]
+tool = "lms_download"
+args = { course = "알고리즘" }
+
+[[steps]]
+tool = "organize_files"

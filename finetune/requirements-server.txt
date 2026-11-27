@@ -1,0 +1,6 @@
+# CK 서버(CUDA 12.2, P100)용. torch는 README의 cu121 명령으로 먼저 설치할 것
+transformers>=5.0
+peft>=0.14
+accelerate
+safetensors
+sentencepiece
