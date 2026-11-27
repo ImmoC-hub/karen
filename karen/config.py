@@ -30,6 +30,7 @@ class Config:
     stt_language: str
     capture: dict
     watch: dict
+    wake: dict
     min_age_seconds: int
     skip_suffixes: tuple[str, ...]
     lecture_suffixes: tuple[str, ...]
@@ -60,6 +61,7 @@ def load_config(path: Path | None = None) -> Config:
         stt_language=raw.get("stt", {}).get("language", "ko"),
         capture=raw.get("capture", {}),
         watch=raw.get("watch", {}),
+        wake=raw.get("wake", {}),
         min_age_seconds=org["min_age_seconds"],
         skip_suffixes=tuple(org["skip_suffixes"]),
         lecture_suffixes=tuple(org["lecture_suffixes"]),

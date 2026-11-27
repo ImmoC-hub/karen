@@ -7,10 +7,12 @@ from __future__ import annotations
 import queue
 import re
 import threading
+import time
 
 _q: queue.Queue[str | None] = queue.Queue()
 _thread: threading.Thread | None = None
 _enabled = True
+_busy_until = 0.0  # 말하고 있을 것으로 예상되는 끝 시각 (GUI 입 모양, 호출어 오인식 방지용)
 
 _PATH = re.compile(r"[A-Za-z]:\\\S+|\S+[\\/]\S+")  # 경로는 읽지 않음
 _JUNK = re.compile(r"[→⚡👂🎙🎤{}\[\]\"'`_]|\(\s*\)")
@@ -65,11 +67,18 @@ def start(voice_hint: str = "Heami") -> bool:
 
 
 def speak(text: str) -> None:
+    global _busy_until
     if not _enabled or _thread is None:
         return
     s = summarize(text)
     if s:
+        _busy_until = time.time() + 0.6 + len(s) * 0.15  # 이전 말은 끊기므로 새로 계산
         _q.put(s)
+
+
+def busy() -> bool:
+    """지금 말하고 있는 중(으로 추정)인지."""
+    return time.time() < _busy_until
 
 
 def stop() -> None:

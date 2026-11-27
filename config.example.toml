@@ -21,6 +21,14 @@ model = "claude-haiku-5-5"
 model = "small"
 language = "ko"
 
+[wake]
+# --gui 모드에서 "캐런"이라고 부르면 깨어남. false면 코파일럿 키만 사용
+enabled = true
+# 이름으로 인정할 받아쓰기 결과 (Whisper가 "카렌"처럼 적을 때가 있음)
+names = ["캐런", "카렌", "케런", "캐렌", "카런", "케렌", "까렌", "karen"]
+end_silence = 1.2         # 명령을 말한 뒤 이 초만큼 조용하면 말이 끝난 것으로 봄
+min_level = 0.012         # 말소리로 볼 최소 마이크 크기. 주변이 시끄러워 자꾸 반응하면 올리기
+
 [capture]
 interval = 1.5            # 몇 초마다 화면을 확인할지
 change_threshold = 3.0    # 마지막 저장 장면과 이만큼 달라지면 새 장면 (0~255 평균 차이)

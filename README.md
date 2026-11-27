@@ -21,10 +21,17 @@ python -m karen.lms setpw                 # 사이버캠퍼스 계정 저장 →
 
 ## 실행
 ```powershell
+python -m karen.main --gui     # 캐런 창: "캐런"이라고 부르거나 코파일럿 키 → 오른쪽 아래에 창이 뜸
 python -m karen.main --hotkey  # 코파일럿 키: 누르고(삑) 말하고 다시 누르기(삑삑). 음성 대답 + 확인 창
 python -m karen.main --voice   # 터미널에서 Enter로 말하기 (글자 입력도 가능)
 python -m karen.main           # 텍스트만
 ```
+- `--gui`: 검은 화면에 녹색 줄(캐런 얼굴)이 있는 작은 창이 화면 오른쪽 아래에 뜨고, 들은 말·대답·확인 버튼이 보임
+  - 부르기: "캐런" (삑) → 명령 → 조용해지면 자동으로 끝. "캐런, 다운로드 정리해줘"처럼 한 번에 말해도 됨
+  - 코파일럿 키: 누르면 바로 듣기, 다시 누르면 끝 (조용해져도 끝남)
+  - 포커스를 뺏지 않고, 몇 초 조용하면 저절로 숨음. 오른쪽 클릭 → 숨기기 / Karen 종료
+  - 마이크가 계속 켜져 있음 (호출어 감지). 끄려면 `--no-wake` 또는 `[wake] enabled = false`
+  - 콘솔 없이 실행: `Karen.pyw` 더블클릭 (또는 `pythonw Karen.pyw`)
 - 코파일럿 키(Win+Shift+F23)는 Karen이 실행 중일 때만 가로채고, Windows 검색은 열리지 않음
 - 녹음은 30초가 지나면 자동으로 끝남
 - 음성 대답은 Windows 한국어 음성(Heami). 끄려면 `--no-tts`

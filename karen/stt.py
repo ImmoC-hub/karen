@@ -49,16 +49,20 @@ class Transcriber:
             self._model = WhisperModel(self.cfg.stt_model, device="cpu", compute_type="int8")
         return self._model
 
-    def transcribe(self, audio: np.ndarray) -> str:
+    def transcribe(self, audio: np.ndarray, prompt: str | None = None, beam_size: int = 5,
+                   strict: bool = False) -> str:
+        """strict: 말소리가 아닐 확률이 높거나 자신 없는 구간은 버림 (호출어 감지용, 잡음 환각 방지)."""
         if audio.size < SAMPLE_RATE * 0.3:  # 0.3초 미만은 무시
             return ""
         segments, _ = self._load().transcribe(
             audio,
             language=self.cfg.stt_language,
-            initial_prompt=self.prompt,
+            initial_prompt=self.prompt if prompt is None else (prompt or None),
             vad_filter=True,
-            beam_size=5,
+            beam_size=beam_size,
         )
+        if strict:
+            segments = [s for s in segments if s.no_speech_prob < 0.5 and s.avg_logprob > -1.0]
         return "".join(s.text for s in segments).strip()
 
 

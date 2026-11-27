@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import threading
+import traceback
 
 from . import io, registry, skills, tools  # noqa: F401  (tools import = 도구 등록)
 from .config import load_config
@@ -48,21 +50,81 @@ def handle(router, text: str) -> None:
         io.say(result.message or "무슨 말씀인지 모르겠어요.")
 
 
+def loop(router, hint: str) -> None:
+    io.say(f"Karen 준비됨 (라우터: {router.label}). {hint}")
+    while True:
+        try:
+            text = io.listen()
+        except (EOFError, KeyboardInterrupt):
+            break
+        if text:
+            try:
+                handle(router, text)
+            except Exception as e:  # 한 명령이 실패해도 Karen은 계속 듣기
+                traceback.print_exc()
+                io.say(f"오류가 났어요: {e}")
+
+
+def shutdown() -> None:
+    for left in (tools.lecture_watch.shutdown(), tools.lecture_capture.shutdown()):  # 시청 먼저 멈추고, 캡처 PDF는 남김
+        if left:
+            io.say(left)
+
+
+def gui_main(cfg, args) -> None:
+    """화면 오른쪽 아래 캐런 창. Tk는 메인 스레드, Karen(듣기·도구 실행)은 작업 스레드."""
+    from . import winutil
+    from .gui import KarenGUI
+
+    winutil.dpi_aware()
+    gui = KarenGUI()
+    io.subscribe(gui.post)
+    io.confirm = gui.confirm
+
+    def worker() -> None:
+        try:
+            from .voice import VoiceInput
+
+            io.emit("state", "loading")
+            voice = VoiceInput(cfg, wake=not args.no_wake)
+            io.listen = voice.listen
+            router = make_router(cfg, args.backend)
+            call = "'캐런'이라고 부르거나 코파일럿 키를 누르세요" if voice.wake else "코파일럿 키를 누르세요"
+            loop(router, call)
+        except Exception as e:
+            traceback.print_exc()
+            io.say(f"시작하지 못했어요: {e}")
+
+    threading.Thread(target=worker, daemon=True).start()
+    try:
+        gui.run()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        shutdown()
+
+
 def main() -> None:
-    sys.stdout.reconfigure(encoding="utf-8")
+    if sys.stdout:  # pythonw(콘솔 없음)면 None
+        sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
     ap.add_argument("--once", help="한 번만 실행할 문장 (텍스트 입력)")
     ap.add_argument("--voice", action="store_true", help="마이크 음성 입력 사용 (터미널에서 Enter)")
     ap.add_argument("--hotkey", action="store_true", help="코파일럿 키로 말하기 + 음성 대답 + 확인 창")
+    ap.add_argument("--gui", action="store_true", help="캐런 창 + '캐런' 호출 + 코파일럿 키 + 음성 대답")
+    ap.add_argument("--no-wake", action="store_true", help="(--gui) '캐런' 호출 끄고 코파일럿 키만 사용")
     ap.add_argument("--no-tts", action="store_true", help="음성 대답 끄기")
     ap.add_argument("--backend", choices=["api", "local", "auto"], help="config의 라우터 백엔드를 이번만 바꿈")
     args = ap.parse_args()
 
     cfg = load_config()
-    if (args.voice or args.hotkey) and not args.no_tts:
+    if (args.voice or args.hotkey or args.gui) and not args.no_tts:
         from . import tts
 
         tts.start()
+    if args.gui:
+        gui_main(cfg, args)
+        return
     if args.hotkey:
         from . import winutil
         from .stt import make_hotkey_listener
@@ -80,19 +142,10 @@ def main() -> None:
         handle(router, args.once)
         return
     hint = "코파일럿 키를 누르고 말한 뒤 다시 누르세요" if args.hotkey else "종료: Ctrl+C"
-    io.say(f"Karen 준비됨 (라우터: {router.label}). {hint}")
     try:
-        while True:
-            try:
-                text = io.listen()
-            except (EOFError, KeyboardInterrupt):
-                break
-            if text:
-                handle(router, text)
+        loop(router, hint)
     finally:
-        for left in (tools.lecture_watch.shutdown(), tools.lecture_capture.shutdown()):  # 시청 먼저 멈추고, 캡처 PDF는 남김
-            if left:
-                io.say(left)
+        shutdown()
 
 
 if __name__ == "__main__":

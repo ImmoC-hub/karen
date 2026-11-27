@@ -13,6 +13,20 @@ from .config import ROOT
 
 LOG = ROOT / "data" / "karen.log"
 _listeners: list = []  # say() 내용을 받아갈 곳 (트레이 툴팁 등)
+_events: list = []  # emit(kind, value) 를 받아갈 곳 (GUI 창). kind: state/level/heard/say
+
+
+def subscribe(fn) -> None:
+    _events.append(fn)
+
+
+def emit(kind: str, value=None) -> None:
+    """상태 알림. state: idle/listening/thinking, level: 마이크 크기(0~1), heard: 들은 말."""
+    for fn in _events:
+        try:
+            fn(kind, value)
+        except Exception:
+            pass
 
 
 def listen() -> str:
@@ -37,6 +51,7 @@ def say(text: str) -> None:
         pass
     _log(text)
     tts.speak(text)
+    emit("say", text)
     for fn in _listeners:
         try:
             fn(text)
