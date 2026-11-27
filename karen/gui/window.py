@@ -9,7 +9,8 @@
 
 창이 떠 있는 동안(그때만) 키보드:
 - Enter            → 캐런 창 바로 위에 입력창 (글자로 말하기). Enter 보내기 / Esc 닫기
-- Ctrl (탭 또는 꾹) → 캐런 창 바로 위에 빠른 실행 목록 → 번호. Ctrl+번호로 바로 실행도 됨
+- Ctrl 딸깍 (듣는 중) → 녹음 끝
+- Ctrl 누른 채로 번호 → 빠른 실행 (Ctrl을 잠시 누르고 있으면 캐런 창 바로 위에 목록이 보임)
 - Esc               → 끄기: 하던 말 끊고 창 숨김 (목록이 떠 있으면 목록만 닫음)
 
 Tk는 메인 스레드에서만 만질 수 있어서, 다른 스레드는 post()로 큐에 넣기만 한다.
@@ -34,10 +35,11 @@ from .winapi import HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SW
 
 
 class KarenGUI(PanelMixin, FaceMixin):
-    def __init__(self, hide_after: float = 8.0, on_command=None):
+    def __init__(self, hide_after: float = 8.0, on_command=None, on_stop=None):
         """on_command(item): 입력창 글(str) / 빠른 실행((이름, [Call])) / quick.CANCEL 을 작업 스레드로 넘김."""
         self.hide_after = hide_after
         self.on_command = on_command or (lambda item: None)
+        self.on_stop = on_stop or (lambda: None)  # 듣는 중 Ctrl 딸깍 → 녹음 끝
         self.mode: str | None = None  # 위 패널: None / "input" / "menu"
         self.menu_items: list[quick.Quick] = []
         self.menu_close_at = 0.0

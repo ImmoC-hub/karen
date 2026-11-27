@@ -117,7 +117,7 @@ class PanelMixin:
                 w.bind("<Leave>", lambda e, r=row, nm=name: (r.configure(bg=BG), nm.configure(bg=BG)))
         self.rows.pack(fill="x", padx=S(10))
         self.ptitle.configure(text="빠른 실행")
-        self.phint.configure(text="번호 누르기 (Ctrl+번호도 됨) · Esc 닫기")
+        self.phint.configure(text="Ctrl 누른 채로 번호 · Esc 닫기")
         self._place_panel()
         user32.ShowWindow(self.phwnd, SW_SHOWNOACTIVATE)  # 목록은 포커스를 안 뺏음 (번호는 후킹으로 받음)
         user32.SetWindowPos(self.phwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
@@ -174,12 +174,11 @@ class PanelMixin:
             self.open_input()
         elif kind == "ctrl_down":
             self.root.after(350, self._ctrl_hold)
-        elif kind == "ctrl_tap":
-            if self.mode != "menu":
-                self.open_menu()
-            elif self._menu_by_hold:  # 꾹 눌러서 연 목록은 손을 떼도 남겨 둠
-                self._menu_by_hold = False
-            else:  # 목록이 떠 있을 때 Ctrl을 한 번 더 = 닫기
+        elif kind == "ctrl_tap":  # 듣는 중에 Ctrl 딸깍 = 말 끝 (바로 받아쓰기 시작)
+            if self.state == "listening" and self.mode is None:
+                self.on_stop()
+        elif kind == "ctrl_up":  # Ctrl을 누른 채로 띄운 목록은 손을 떼면 닫힘
+            if self.mode == "menu" and self._menu_by_hold:
                 self.close_panel()
         elif kind == "quick":
             self._run_quick(int(v))

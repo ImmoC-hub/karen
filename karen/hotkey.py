@@ -127,9 +127,10 @@ class KeyGate(_Hook):
 
     on_event(kind, value) 를 후킹 스레드에서 부른다 (GUI 큐에 넣기만 할 것).
       enter       : Enter (Ctrl/Alt 없이)        → 입력창
-      ctrl_down   : Ctrl 누름 (꾹 누르면 GUI가 잠시 뒤 목록을 띄움)
-      ctrl_tap    : Ctrl만 눌렀다 뗌              → 빠른 실행 목록
-      quick, n    : Ctrl+번호, 또는 목록이 떠 있을 때 번호
+      ctrl_down   : Ctrl 누름 (누른 채로 잠시 있으면 GUI가 빠른 실행 목록을 띄움)
+      ctrl_tap    : Ctrl만 눌렀다 뗌 (딸깍) → 듣는 중이면 녹음 끝
+      ctrl_up     : Ctrl 뗌 (누른 채로 띄운 목록은 닫힘)
+      quick, n    : Ctrl을 누른 채로 번호 (목록이 떠 있을 땐 번호만도 됨)
       menu_close  : 목록이 떠 있을 때 Esc(삼킴) 또는 다른 키(안 삼킴)
       esc         : 목록 없이 창만 떠 있을 때 Esc(삼킴, Ctrl/Alt 없이) → 끄기
     """
@@ -154,8 +155,10 @@ class KeyGate(_Hook):
                 if self.active:
                     self.on_event("ctrl_down", None)
             elif not down:
-                if self.ctrl_clean and self.active:
-                    self.on_event("ctrl_tap", None)
+                if self.active:
+                    if self.ctrl_clean:
+                        self.on_event("ctrl_tap", None)  # 딸깍 (다른 키 없이 눌렀다 뗌)
+                    self.on_event("ctrl_up", None)
                 self._ctrl = False
             return False
         if not down:
