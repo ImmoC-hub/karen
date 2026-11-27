@@ -1,6 +1,7 @@
 """시스템 트레이 아이콘: 검은 화면에 녹색 줄 (캐런 얼굴).
 
-왼쪽 클릭 = 말하기 (코파일럿 키와 같음). 오른쪽 클릭 메뉴 = 말하기 / 창 보기 / '캐런' 호출어 켜고 끄기 / 종료.
+왼쪽 클릭 = 말하기 (코파일럿 키와 같음).
+오른쪽 클릭 메뉴 = 말하기 / 글자로 입력 / 빠른 실행 / 창 보기 / '캐런' 호출어 켜고 끄기 / 종료.
 듣는 중·생각 중에는 아이콘의 줄 모양이 바뀐다.
 """
 from __future__ import annotations
@@ -52,13 +53,20 @@ def save_ico() -> Path:
 
 class Tray:
     def __init__(self, on_talk: Callable[[], None], on_show: Callable[[], None],
-                 on_toggle_wake: Callable[[], None], wake_on: Callable[[], bool], on_quit: Callable[[], None]):
+                 on_toggle_wake: Callable[[], None], wake_on: Callable[[], bool], on_quit: Callable[[], None],
+                 on_type: Callable[[], None] | None = None, on_quick: Callable[[], None] | None = None):
         import pystray
         from pystray import Menu, MenuItem
 
         self.images = {k: draw(64, k) for k in ("idle", "listening", "thinking")}
+        extra = []
+        if on_type:
+            extra.append(MenuItem("글자로 입력", lambda: on_type()))
+        if on_quick:
+            extra.append(MenuItem("빠른 실행", lambda: on_quick()))
         menu = Menu(
             MenuItem("말하기", lambda: on_talk(), default=True),  # default = 아이콘 왼쪽 클릭
+            *extra,
             MenuItem("창 보기", lambda: on_show()),
             MenuItem("'캐런' 호출어 듣기", lambda: on_toggle_wake(), checked=lambda item: wake_on()),
             Menu.SEPARATOR,

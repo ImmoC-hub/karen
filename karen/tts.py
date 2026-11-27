@@ -12,6 +12,7 @@ import time
 _q: queue.Queue[str | None] = queue.Queue()
 _thread: threading.Thread | None = None
 _enabled = True
+_muted = False  # 캐런 창이 숨어 있는 동안(=꺼진 상태)은 말하지 않음
 _busy_until = 0.0  # 말하고 있을 것으로 예상되는 끝 시각 (GUI 입 모양, 호출어 오인식 방지용)
 
 _PATH = re.compile(r"[A-Za-z]:\\\S+|\S+[\\/]\S+")  # 경로는 읽지 않음
@@ -46,6 +47,8 @@ def _worker(voice_hint: str) -> None:
         text = _q.get()
         if text is None:
             break
+        if not text and not _q.empty():  # 끊은 뒤 바로 새 말이 왔으면 그 말이 어차피 끊어 줌
+            continue
         try:
             v.Speak(text, 1 | 2)  # SVSFlagsAsync | SVSFPurgeBeforeSpeak: 새 말이 오면 이전 말을 끊음
         except Exception:
@@ -68,7 +71,7 @@ def start(voice_hint: str = "Heami") -> bool:
 
 def speak(text: str) -> None:
     global _busy_until
-    if not _enabled or _thread is None:
+    if not _enabled or _thread is None or _muted:
         return
     s = summarize(text)
     if s:
@@ -79,6 +82,21 @@ def speak(text: str) -> None:
 def busy() -> bool:
     """지금 말하고 있는 중(으로 추정)인지."""
     return time.time() < _busy_until
+
+
+def hush() -> None:
+    """지금 하던 말을 바로 끊음."""
+    global _busy_until
+    _busy_until = 0.0
+    if _thread is not None:
+        _q.put("")  # 빈 말 + PurgeBeforeSpeak = 하던 말 끊기
+
+
+def set_muted(muted: bool) -> None:
+    global _muted
+    _muted = muted
+    if muted:
+        hush()
 
 
 def stop() -> None:

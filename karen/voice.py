@@ -16,19 +16,29 @@ import winsound
 import numpy as np
 
 from . import io, tts
-from .config import Config
+from .config import ROOT, Config
+from .quick import CANCEL
 from .stt import SAMPLE_RATE, Transcriber
 
 BLOCK = 800  # 50ms
 SEC = SAMPLE_RATE / BLOCK  # 초당 블록 수
 # Whisper가 실제로 적는 변형들 ("야 캐런" → "약해런", "캐런아" → "캐러나" 등)
-DEFAULT_NAMES = ["캐런", "카렌", "케런", "캐렌", "카런", "케렌", "까렌", "캐러나", "약해런", "karen", "keron"]
-# 이름 힌트 없이는 "이런/계란나"처럼 적혀 버림. 이 힌트로도 무음·잡음에서 이름을 지어내지 않는 것 확인함
-WAKE_PROMPT = "캐런아, 캐런."
+DEFAULT_NAMES = ["캐런", "카렌", "케런", "캐렌", "카런", "케렌", "까렌", "캐러나", "약해런", "개런", "캐른", "케른",
+                 "karen", "keron", "caren"]
+# 이름 힌트 없이는 "이런/계란나"처럼 적혀 버림. '이름 + 명령' 꼴 힌트가 이름만 있는 힌트보다 훨씬 잘 잡음
+# (합성 음성 14개 중 7 → 12개. 이름만 있으면 "캐런, 다운로드 정리해줘"에서 이름을 빼먹음). 잡음에선 지어내지 않음
+WAKE_PROMPT = "캐런, 다운로드 정리해줘. 캐런아, 강의 틀어줘. 캐런?"
+VERIFY_PROMPT = "캐런아, 시청 상태 알려줘. 야 캐런, 캡처 끝. 캐런."  # 의심스러울 때 확인용 (명령이 다른 힌트)
+WAKE_LOG = ROOT / "data" / "wake.log"
+WAKE_CLIPS = ROOT / "data" / "wake_clips"  # 호출로 판정된(또는 의심된) 소리 — 나중에 실제 목소리로 조정할 때 씀
+KEEP_CLIPS = 40
 
 
 class VoiceInput:
-    def __init__(self, cfg: Config, wake: bool = True):
+    """inbox: GUI에서 넣는 입력 — 글자(str), 빠른 실행((이름, [Call])), quick.CANCEL(녹음 버리기).
+    on_double: 코파일럿 키를 빠르게 두 번 눌렀을 때."""
+
+    def __init__(self, cfg: Config, wake: bool = True, inbox: queue.Queue | None = None, on_double=None):
         import sounddevice as sd
 
         from .hotkey import CopilotKey
@@ -41,12 +51,14 @@ class VoiceInput:
                                   r"(?!이|가|을|를|은|는|의|도|랑|한테|에게|처럼)\s*(아|야|씨|님)?[\s,.!?~]*", re.I)
         self.end_silence = float(w.get("end_silence", 1.2))  # 명령: 이만큼 조용하면 말 끝
         self.min_thr = float(w.get("min_level", 0.012))  # 말소리로 볼 최소 크기 (RMS)
+        self.sure_ns = float(w.get("sure_no_speech", 0.2))  # 이보다 낮으면 바로 호출, 높으면 한 번 더 확인
         self.tr = Transcriber(cfg)
         self.tr._load()
         self.floor = 0.004  # 주변 소음 크기 (계속 갱신)
         self.presses: queue.Queue[None] = queue.Queue()
         self.audio: queue.Queue[np.ndarray] = queue.Queue()
-        CopilotKey(lambda: self.presses.put(None)).start()
+        self.inbox: queue.Queue = inbox if inbox is not None else queue.Queue()
+        CopilotKey(lambda: self.presses.put(None), on_double=on_double).start()
         self.stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", blocksize=BLOCK,
                                      callback=lambda d, f, t, s: self.audio.put(d[:, 0].copy()))
         self.stream.start()
@@ -55,6 +67,13 @@ class VoiceInput:
     def _flush(self) -> None:
         while not self.audio.empty():
             self.audio.get_nowait()
+
+    def _typed(self):
+        """GUI 입력 하나 (없으면 None)."""
+        try:
+            return self.inbox.get_nowait()
+        except queue.Empty:
+            return None
 
     def _pressed(self) -> bool:
         hit = False
@@ -78,6 +97,11 @@ class VoiceInput:
         silent = 0
         self._flush()
         while True:
+            item = self._typed()
+            if item is CANCEL:  # 끄기: 아직 처리 안 한 키 누름도 버림
+                self._pressed()
+            elif item is not None:
+                return item
             if self._pressed():
                 self._flush()  # 키로 부른 경우는 지금부터 듣기
                 return None
@@ -87,6 +111,10 @@ class VoiceInput:
                 continue
             if not self.wake:
                 continue
+            # 받아쓰기가 밀려서 소리가 너무 쌓이면 오래된 것만 버림 (예전엔 매번 전부 버려서,
+            # 주변 소리를 받아쓰는 동안 부른 '캐런'이 사라졌음)
+            while self.audio.qsize() > 4 * SEC:
+                self.audio.get_nowait()
             speech, _ = self._speech(b)
             if buf is None:
                 pre.append(b)
@@ -101,13 +129,9 @@ class VoiceInput:
             pre.clear()
             if tts.busy() or clip.size < 0.35 * SAMPLE_RATE:  # 캐런 자기 목소리는 무시
                 continue
-            text = self.tr.transcribe(clip, prompt=WAKE_PROMPT, beam_size=1, strict=True)
-            if text:
-                print(f"(호출어 확인) {text!r}", flush=True)
-            m = self._call(text)
+            m, text = self._judge(clip)
             if not m:
-                self._flush()  # 받아쓰는 동안 쌓인 소리는 버림
-                continue
+                continue  # 받아쓰는 동안 쌓인 소리도 그대로 이어서 확인
             # 호출됨: 받아쓰는 동안 쌓인 소리는 "캐런, (잠깐 쉬고) 명령"의 명령 부분일 수 있어 남겨 둠
             rest = text[m.end():].strip(" ,.!?~")
             if len(rest) < 2:
@@ -120,14 +144,73 @@ class VoiceInput:
                 full = full[m2.end():]
             return full.strip(" ,.!?~") or rest
 
-    INTERJECTIONS = ("", "야", "어", "저기", "헤이", "hey", "오케이", "ok", "자")
+    def _judge(self, clip: np.ndarray):
+        """소리 한 덩어리가 '캐런' 호출인지 → (이름 위치 match 또는 None, 받아쓴 글)."""
+        info: list = []
+        text = self.tr.transcribe(clip, prompt=WAKE_PROMPT, beam_size=1, strict=True, info=info)
+        m = self._call(text)
+        note = ""
+        if m:
+            # 힌트 베끼기 환각 ("캐런, 다운로드 정리해줘." — 조용한 말소리/대화에서 실제로 생김)은
+            # no_speech_prob가 높게 나옴(합성 음성 실측: 진짜 부름 0.01~0.18, 환각 0.23~0.6, 실제 오호출 0.33).
+            # 애매하면 명령이 다른 힌트로 한 번 더 받아써서 이름이 또 나와야 인정 (환각은 힌트를 따라 바뀜)
+            ns = max((s[1] for s in info if s[3]), default=1.0)
+            if ns >= self.sure_ns:
+                again = self.tr.transcribe(clip, prompt=VERIFY_PROMPT, beam_size=1, strict=True)
+                note = f" (의심 ns={ns} → 다시: {again!r})"
+                if not self._call(again):
+                    m = None
+        self._log(clip, info, text + note, bool(m))
+        return m, text
+
+    INTERJECTIONS = ("", "야", "어", "저기", "헤이", "hey", "오케이", "ok", "자", "네", "예", "응", "아", "어이")  # "야"가 "네"로 적히기도 함
 
     def _call(self, text: str):
-        """문장 맨 앞(또는 '야/저기' 뒤)에서 이름을 부른 경우만 호출로 인정."""
-        m = self.name_re.search(text)
-        if m and text[:m.start()].strip(" ,.!?~").lower() in self.INTERJECTIONS:
-            return m
+        """문장 맨 앞(또는 '야/저기' 뒤)에서 이름을 부른 경우만 호출로 인정.
+        앞에 다른 소리가 같이 잡혀도 문장이 끊긴 뒤(. ? ! ,)에 부른 거면 인정 ("…했어. 캐런, 정리해줘")."""
+        found = list(self.name_re.finditer(text))
+        if len(found) >= 3:  # "캐런아, 캐런아, 캐런아…" = 힌트를 따라 지어낸 말 (실제로 확인된 환각)
+            return None
+        for m in found:
+            before = re.split(r"[.?!,~\n]", text[:m.start()])[-1]
+            if before.strip().lower() in self.INTERJECTIONS:
+                return m
         return None
+
+    @staticmethod
+    def _save_clip(clip: np.ndarray, kind: str) -> None:
+        import wave
+
+        try:
+            WAKE_CLIPS.mkdir(parents=True, exist_ok=True)
+            path = WAKE_CLIPS / f"{time.strftime('%m%d_%H%M%S')}_{kind}.wav"
+            with wave.open(str(path), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(SAMPLE_RATE)
+                w.writeframes((np.clip(clip, -1, 1) * 32767).astype("<i2").tobytes())
+            for old in sorted(WAKE_CLIPS.glob("*.wav"))[:-KEEP_CLIPS]:
+                old.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def _log(self, clip: np.ndarray, info: list, text: str, called: bool) -> None:
+        """호출어 판정 기록 → data/wake.log (콘솔 없는 실행에서도 '왜 안 켜졌나' 확인용)."""
+        peak = float(np.sqrt(np.mean(clip * clip))) if clip.size else 0.0
+        segs = " | ".join(f"{t!r} ns={ns} lp={lp}{'' if ok else ' ✗'}" for t, ns, lp, ok in info) or "(말소리 없음)"
+        line = (f"{time.strftime('%m-%d %H:%M:%S')} {'호출 ✓' if called else '무시  '} "
+                f"{clip.size / SAMPLE_RATE:.1f}s rms={peak:.3f} 바닥={self.floor:.4f} → {text!r}  [{segs}]")
+        print(line, flush=True)
+        if called or "의심" in text:
+            self._save_clip(clip, "hit" if called else "doubt")
+        try:
+            WAKE_LOG.parent.mkdir(parents=True, exist_ok=True)
+            if WAKE_LOG.exists() and WAKE_LOG.stat().st_size > 512 * 1024:  # 너무 커지면 새로
+                WAKE_LOG.replace(WAKE_LOG.with_suffix(".old.log"))
+            with open(WAKE_LOG, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError:
+            pass
 
     # --- 명령 녹음 ---
     def _record_command(self, max_sec: float = 30.0, wait_sec: float = 6.0) -> str:
@@ -137,6 +220,11 @@ class VoiceInput:
         buf: list[np.ndarray] = []
         started, silent, t0 = False, 0, time.time()
         while True:
+            item = self._typed()
+            if item is not None:  # 듣는 중에 입력창/빠른 실행을 씀 → 녹음은 버림
+                io.emit("level", 0.0)
+                self._flush()
+                return "" if item is CANCEL else item
             if self._pressed():  # 키를 다시 누름 = 말 끝
                 break
             try:
@@ -164,13 +252,22 @@ class VoiceInput:
         self._flush()
         return text
 
-    def listen(self) -> str:
-        """io.listen 자리에 끼울 함수: 호출되고 명령을 들을 때까지 기다렸다가 그 문장을 반환."""
+    def listen(self):
+        """io.listen 자리에 끼울 함수: 호출되고 명령을 들을 때까지 기다렸다가 그 문장을 반환.
+        빠른 실행이면 문장 대신 [Call] 목록을 반환."""
         while True:
             io.emit("state", "idle")
             text = self._wait_for_wake()
             if text is None:
                 text = self._record_command()
+            if isinstance(text, tuple):  # 빠른 실행
+                label, calls = text
+                print(f"⚡ 빠른 실행: {label}", flush=True)
+                io.emit("heard", f"⚡ {label}")
+                io.emit("state", "thinking")
+                return calls
+            if text:
+                io.emit("state", "thinking")  # 글자 입력은 받아쓰기를 안 거쳐서 여기서 알림
             print(f"👂 들은 말: {text!r}" if text else "👂 아무 말도 못 들었어요.", flush=True)
             if text:
                 io.emit("heard", text)

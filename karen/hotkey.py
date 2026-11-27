@@ -1,4 +1,4 @@
-"""코파일럿 키 전역 단축키.
+"""코파일럿 키 전역 단축키 + 캐런 창이 떠 있을 때의 Enter/Ctrl/번호키.
 
 이 노트북(갤럭시북)의 코파일럿 키 = Win + 왼쪽Shift + F23 동시 입력.
 저수준 키보드 후킹으로 F23을 가로채고(Windows 검색이 안 열리게),
@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes as wt
 import threading
+import time
 from typing import Callable
 
 user32 = ctypes.windll.user32
@@ -32,30 +33,26 @@ user32.CallNextHookEx.restype = LRESULT
 kernel32.GetModuleHandleW.restype = wt.HMODULE
 
 
-class CopilotKey:
-    """코파일럿 키를 누를 때마다 on_press() 를 (별도 스레드에서) 호출."""
+class _Hook:
+    """저수준 키보드 후킹 공통: 별도 스레드에서 메시지 루프를 돌린다. _key(vk, down, w) 가 True면 키를 삼킴."""
 
-    def __init__(self, on_press: Callable[[], None], vk: int = VK_F23):
-        self.on_press = on_press
-        self.vk = vk
-        self._down = False
+    def __init__(self):
         self._proc = _PROC(self._cb)  # GC 방지용 참조 유지
         self._tid = 0
         self._thread = threading.Thread(target=self._loop, daemon=True)
 
+    def _key(self, vk: int, down: bool, w: int) -> bool:
+        raise NotImplementedError
+
     def _cb(self, n, w, l):
         if n == 0:
             k = ctypes.cast(l, ctypes.POINTER(_KBD)).contents
-            if k.vkCode == self.vk and not (k.flags & LLKHF_INJECTED):
-                if w in (WM_KEYDOWN, WM_SYSKEYDOWN):
-                    if not self._down:  # 키 반복 입력 무시
-                        self._down = True
-                        user32.keybd_event(VK_MASK, 0, 0, 0)  # Win 단독 입력으로 안 보이게
-                        user32.keybd_event(VK_MASK, 0, 2, 0)
-                        threading.Thread(target=self.on_press, daemon=True).start()
-                else:
-                    self._down = False
-                return 1  # F23 삼킴 → Windows 검색/코파일럿 안 열림
+            if not (k.flags & LLKHF_INJECTED):
+                try:
+                    if self._key(k.vkCode, w in (WM_KEYDOWN, WM_SYSKEYDOWN), w):
+                        return 1
+                except Exception:  # 후킹 안에서 예외가 나면 키보드 전체가 굳을 수 있음
+                    pass
         return user32.CallNextHookEx(None, n, w, l)
 
     def _loop(self):
@@ -67,10 +64,120 @@ class CopilotKey:
             user32.DispatchMessageW(ctypes.byref(msg))
         user32.UnhookWindowsHookEx(hook)
 
-    def start(self) -> "CopilotKey":
+    def start(self):
         self._thread.start()
         return self
 
     def stop(self) -> None:
         if self._tid:
             user32.PostThreadMessageW(self._tid, 0x0012, 0, 0)  # WM_QUIT
+
+
+def _spawn(fn: Callable, *a) -> None:
+    threading.Thread(target=fn, args=a, daemon=True).start()  # 후킹 콜백은 빨리 돌려줘야 함
+
+
+class CopilotKey(_Hook):
+    """코파일럿 키를 누를 때마다 on_press() 를, 빠르게 두 번 누르면 on_double() 을 (별도 스레드에서) 호출."""
+
+    def __init__(self, on_press: Callable[[], None], vk: int = VK_F23,
+                 on_double: Callable[[], None] | None = None, double_sec: float = 0.45):
+        super().__init__()
+        self.on_press, self.on_double = on_press, on_double
+        self.vk, self.double_sec = vk, double_sec
+        self._down = False
+        self._last = 0.0
+
+    def _key(self, vk: int, down: bool, w: int) -> bool:
+        if vk != self.vk:
+            return False
+        if down:
+            if not self._down:  # 키 반복 입력 무시
+                self._down = True
+                user32.keybd_event(VK_MASK, 0, 0, 0)  # Win 단독 입력으로 안 보이게
+                user32.keybd_event(VK_MASK, 0, 2, 0)
+                now = time.monotonic()
+                if self.on_double and now - self._last < self.double_sec:
+                    self._last = 0.0
+                    _spawn(self.on_double)
+                else:
+                    self._last = now
+                    _spawn(self.on_press)
+        else:
+            self._down = False
+        return True  # F23 삼킴 → Windows 검색/코파일럿 안 열림
+
+
+VK_RETURN, VK_ESCAPE = 0x0D, 0x1B
+VK_CTRLS = (0x11, 0xA2, 0xA3)
+
+
+def _digit(vk: int) -> int:
+    if 0x31 <= vk <= 0x39:  # 1~9 (윗줄)
+        return vk - 0x30
+    if 0x61 <= vk <= 0x69:  # 숫자 패드 1~9
+        return vk - 0x60
+    if vk in (0x30, 0x60):  # 0 = 10번째
+        return 10
+    return 0
+
+
+class KeyGate(_Hook):
+    """캐런 창이 떠 있을 때만(active) Enter / Ctrl / 번호키를 가로챈다.
+
+    on_event(kind, value) 를 후킹 스레드에서 부른다 (GUI 큐에 넣기만 할 것).
+      enter       : Enter (Ctrl/Alt 없이)        → 입력창
+      ctrl_down   : Ctrl 누름 (꾹 누르면 GUI가 잠시 뒤 목록을 띄움)
+      ctrl_tap    : Ctrl만 눌렀다 뗌              → 빠른 실행 목록
+      quick, n    : Ctrl+번호, 또는 목록이 떠 있을 때 번호
+      menu_close  : 목록이 떠 있을 때 Esc(삼킴) 또는 다른 키(안 삼킴)
+    """
+
+    def __init__(self, on_event: Callable[[str, object], None]):
+        super().__init__()
+        self.on_event = on_event
+        self.active = False  # GUI가 갱신
+        self.menu_open = False  # GUI가 갱신
+        self._ctrl = False
+        self._other = False  # Ctrl 누른 동안 다른 키도 눌렀나 (Ctrl+C 등은 목록 안 띄움)
+        self._eaten: set[int] = set()  # 누름을 삼킨 키는 뗌도 삼킴
+
+    @property
+    def ctrl_clean(self) -> bool:
+        return self._ctrl and not self._other
+
+    def _key(self, vk: int, down: bool, w: int) -> bool:
+        if vk in VK_CTRLS:  # Ctrl 자체는 절대 삼키지 않음 (다른 앱에 Ctrl이 눌린 채로 남지 않게)
+            if down and not self._ctrl:
+                self._ctrl, self._other = True, False
+                if self.active:
+                    self.on_event("ctrl_down", None)
+            elif not down:
+                if self.ctrl_clean and self.active:
+                    self.on_event("ctrl_tap", None)
+                self._ctrl = False
+            return False
+        if not down:
+            if vk in self._eaten:
+                self._eaten.discard(vk)
+                return True
+            return False
+        if self._ctrl:
+            self._other = True
+        if not self.active:
+            return False
+        n = _digit(vk)
+        if n and (self._ctrl or self.menu_open):
+            self.on_event("quick", n)
+            self._eaten.add(vk)
+            return True
+        if vk == VK_RETURN and not self._ctrl and w != WM_SYSKEYDOWN:  # SYSKEYDOWN = Alt 같이 누름
+            self.on_event("enter", None)
+            self._eaten.add(vk)
+            return True
+        if self.menu_open and vk not in (0x10, 0xA0, 0xA1):  # Shift는 무시
+            self.on_event("menu_close", None)
+            if vk == VK_ESCAPE:
+                self._eaten.add(vk)
+                return True
+        return False

@@ -59,7 +59,10 @@ def loop(router, hint: str) -> None:
             break
         if text:
             try:
-                handle(router, text)
+                if isinstance(text, list):  # 빠른 실행: LLM 없이 바로
+                    run_calls(text)
+                else:
+                    handle(router, text)
             except Exception as e:  # 한 명령이 실패해도 Karen은 계속 듣기
                 traceback.print_exc()
                 io.say(f"오류가 났어요: {e}")
@@ -83,11 +86,31 @@ def gui_main(cfg, args) -> None:
     if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
         print("Karen이 이미 실행 중이에요.")
         return
+    import queue
+
     winutil.dpi_aware()
-    gui = KarenGUI()
+    inbox: queue.Queue = queue.Queue()  # 글자 입력·빠른 실행 → 작업 스레드 (음성 준비 전에 넣은 것도 남아 있음)
+    gui = KarenGUI(on_command=inbox.put)
     io.subscribe(gui.post)
     io.confirm = gui.confirm
     ctx: dict = {}  # 작업 스레드가 만든 VoiceInput (트레이 메뉴에서 씀)
+
+    from . import quick, tts
+
+    # 말은 '켜진' 동안만: 부르거나(듣는 중) 일을 하는 중(생각 중)이면 켜지고, 창이 숨으면 GUI가 다시 끔.
+    # emit은 부른 스레드에서 바로 실행되므로 say()보다 먼저 확실히 풀림. 시작 인사('준비됨')도 조용히.
+    tts.set_muted(True)
+    io.subscribe(lambda kind, v: tts.set_muted(False) if kind == "state" and v in ("listening", "thinking") else None)
+
+    def double_off() -> None:  # 코파일럿 키 두 번 = 끄기 (백그라운드에서 계속 대기, 부르면 다시 켜짐)
+        import winsound
+
+        print("코파일럿 키 두 번 → 끄기", flush=True)
+        tts.set_muted(True)
+        inbox.put(quick.CANCEL)  # 첫 번째 누름으로 시작된 녹음은 버림
+        gui.post("sleep")
+        winsound.Beep(523, 90)
+        winsound.Beep(392, 140)
 
     def talk() -> None:  # 트레이 '말하기' = 코파일럿 키 누름과 같음
         if "voice" in ctx:
@@ -105,7 +128,8 @@ def gui_main(cfg, args) -> None:
 
         tray = Tray(on_talk=talk, on_show=lambda: gui.post("show"), on_toggle_wake=toggle_wake,
                     wake_on=lambda: bool(ctx.get("voice") and ctx["voice"].wake),
-                    on_quit=lambda: gui.post("quit")).start()
+                    on_quit=lambda: gui.post("quit"), on_type=lambda: gui.post("type"),
+                    on_quick=lambda: gui.post("menu")).start()
         io.subscribe(tray.on_event)
     except Exception:  # 트레이가 안 돼도 창과 단축키는 동작
         traceback.print_exc()
@@ -115,7 +139,7 @@ def gui_main(cfg, args) -> None:
             from .voice import VoiceInput
 
             io.emit("state", "loading")
-            voice = ctx["voice"] = VoiceInput(cfg, wake=not args.no_wake)
+            voice = ctx["voice"] = VoiceInput(cfg, wake=not args.no_wake, inbox=inbox, on_double=double_off)
             io.listen = voice.listen
             router = make_router(cfg, args.backend)
             call = "'캐런'이라고 부르거나 코파일럿 키를 누르세요" if voice.wake else "코파일럿 키를 누르세요"

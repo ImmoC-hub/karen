@@ -50,20 +50,30 @@ class Transcriber:
         return self._model
 
     def transcribe(self, audio: np.ndarray, prompt: str | None = None, beam_size: int = 5,
-                   strict: bool = False) -> str:
-        """strict: 말소리가 아닐 확률이 높거나 자신 없는 구간은 버림 (호출어 감지용, 잡음 환각 방지)."""
+                   strict: bool = False, info: list | None = None) -> str:
+        """strict: 말소리가 아닐 확률이 높거나 자신 없는 구간은 버림 (호출어 감지용, 잡음 환각 방지).
+        info 를 주면 구간마다 (글, no_speech_prob, avg_logprob, 통과했나) 를 담아 줌 (호출어 로그용)."""
         if audio.size < SAMPLE_RATE * 0.3:  # 0.3초 미만은 무시
             return ""
         segments, _ = self._load().transcribe(
             audio,
             language=self.cfg.stt_language,
             initial_prompt=self.prompt if prompt is None else (prompt or None),
-            vad_filter=True,
+            vad_filter=not strict,  # 호출어는 이미 소리 크기로 잘라 옴. VAD가 짧은 '캐런'을 통째로 지우는 경우가 있어 끔
             beam_size=beam_size,
         )
+        segments = list(segments)
         if strict:
-            segments = [s for s in segments if s.no_speech_prob < 0.5 and s.avg_logprob > -1.0]
-        return "".join(s.text for s in segments).strip()
+            # '캐런' 한 마디는 짧아서 확신도(avg_logprob)가 낮게 나오기 쉬움 → 예전(-1.0)보다 느슨하게
+            w = self.cfg.wake
+            max_ns, min_lp = float(w.get("max_no_speech", 0.6)), float(w.get("min_logprob", -1.3))
+            ok = [s.no_speech_prob < max_ns and s.avg_logprob > min_lp for s in segments]
+        else:
+            ok = [True] * len(segments)
+        if info is not None:
+            info += [(s.text.strip(), round(s.no_speech_prob, 2), round(s.avg_logprob, 2), k)
+                     for s, k in zip(segments, ok)]
+        return "".join(s.text for s, k in zip(segments, ok) if k).strip()
 
 
 def record_until(stop: "threading.Event", max_sec: float = 30.0) -> np.ndarray:
