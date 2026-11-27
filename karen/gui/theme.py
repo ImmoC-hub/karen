@@ -13,5 +13,5 @@ BTN = "#0f2a17"
 BTN_HOT = "#1d4d2a"
 FONT = "Malgun Gothic"
 
-STATUS = {"loading": "준비 중…", "idle": "대기 중 · Enter 입력 · Ctrl 빠른 실행", "listening": "듣는 중…",
+STATUS = {"loading": "준비 중…", "idle": "대기 중 · Enter 입력 · Ctrl 빠른 실행 · Esc 끄기", "listening": "듣는 중…",
           "thinking": "생각 중…"}
