@@ -73,20 +73,49 @@ def shutdown() -> None:
 
 def gui_main(cfg, args) -> None:
     """화면 오른쪽 아래 캐런 창. Tk는 메인 스레드, Karen(듣기·도구 실행)은 작업 스레드."""
+    import ctypes
+
     from . import winutil
     from .gui import KarenGUI
 
+    # 한 번에 하나만: 둘이 뜨면 코파일럿 키·마이크를 서로 잡아먹음
+    _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\KarenVoiceAssistantGUI")  # noqa: F841
+    if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+        print("Karen이 이미 실행 중이에요.")
+        return
     winutil.dpi_aware()
     gui = KarenGUI()
     io.subscribe(gui.post)
     io.confirm = gui.confirm
+    ctx: dict = {}  # 작업 스레드가 만든 VoiceInput (트레이 메뉴에서 씀)
+
+    def talk() -> None:  # 트레이 '말하기' = 코파일럿 키 누름과 같음
+        if "voice" in ctx:
+            ctx["voice"].presses.put(None)
+
+    def toggle_wake() -> None:
+        if "voice" in ctx:
+            v = ctx["voice"]
+            v.wake = not v.wake
+            io.say("이제 '캐런'이라고 부르면 대답할게요." if v.wake else "호출어는 껐어요. 코파일럿 키로 불러 주세요.")
+
+    tray = None
+    try:
+        from .tray import Tray
+
+        tray = Tray(on_talk=talk, on_show=lambda: gui.post("show"), on_toggle_wake=toggle_wake,
+                    wake_on=lambda: bool(ctx.get("voice") and ctx["voice"].wake),
+                    on_quit=lambda: gui.post("quit")).start()
+        io.subscribe(tray.on_event)
+    except Exception:  # 트레이가 안 돼도 창과 단축키는 동작
+        traceback.print_exc()
 
     def worker() -> None:
         try:
             from .voice import VoiceInput
 
             io.emit("state", "loading")
-            voice = VoiceInput(cfg, wake=not args.no_wake)
+            voice = ctx["voice"] = VoiceInput(cfg, wake=not args.no_wake)
             io.listen = voice.listen
             router = make_router(cfg, args.backend)
             call = "'캐런'이라고 부르거나 코파일럿 키를 누르세요" if voice.wake else "코파일럿 키를 누르세요"
@@ -101,6 +130,8 @@ def gui_main(cfg, args) -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        if tray:
+            tray.stop()
         shutdown()
 
 

@@ -21,7 +21,10 @@ from .stt import SAMPLE_RATE, Transcriber
 
 BLOCK = 800  # 50ms
 SEC = SAMPLE_RATE / BLOCK  # 초당 블록 수
-DEFAULT_NAMES = ["캐런", "카렌", "케런", "캐렌", "카런", "케렌", "까렌", "karen"]
+# Whisper가 실제로 적는 변형들 ("야 캐런" → "약해런", "캐런아" → "캐러나" 등)
+DEFAULT_NAMES = ["캐런", "카렌", "케런", "캐렌", "카런", "케렌", "까렌", "캐러나", "약해런", "karen", "keron"]
+# 이름 힌트 없이는 "이런/계란나"처럼 적혀 버림. 이 힌트로도 무음·잡음에서 이름을 지어내지 않는 것 확인함
+WAKE_PROMPT = "캐런아, 캐런."
 
 
 class VoiceInput:
@@ -76,6 +79,7 @@ class VoiceInput:
         self._flush()
         while True:
             if self._pressed():
+                self._flush()  # 키로 부른 경우는 지금부터 듣기
                 return None
             try:
                 b = self.audio.get(timeout=0.1)
@@ -97,12 +101,14 @@ class VoiceInput:
             pre.clear()
             if tts.busy() or clip.size < 0.35 * SAMPLE_RATE:  # 캐런 자기 목소리는 무시
                 continue
-            # 프롬프트 없이 받아씀: "캐런" 프롬프트를 주면 잡음에서 이름을 지어내는 일이 있음
-            text = self.tr.transcribe(clip, prompt="", beam_size=1, strict=True)
-            self._flush()
+            text = self.tr.transcribe(clip, prompt=WAKE_PROMPT, beam_size=1, strict=True)
+            if text:
+                print(f"(호출어 확인) {text!r}", flush=True)
             m = self._call(text)
             if not m:
+                self._flush()  # 받아쓰는 동안 쌓인 소리는 버림
                 continue
+            # 호출됨: 받아쓰는 동안 쌓인 소리는 "캐런, (잠깐 쉬고) 명령"의 명령 부분일 수 있어 남겨 둠
             rest = text[m.end():].strip(" ,.!?~")
             if len(rest) < 2:
                 return None
@@ -126,8 +132,7 @@ class VoiceInput:
     # --- 명령 녹음 ---
     def _record_command(self, max_sec: float = 30.0, wait_sec: float = 6.0) -> str:
         io.emit("state", "listening")
-        winsound.Beep(880, 120)  # 삑 = 듣기 시작
-        self._flush()
+        winsound.Beep(880, 120)  # 삑 = 듣기 시작 (호출 직후 이미 말한 부분은 큐에 남아 있음)
         self._pressed()
         buf: list[np.ndarray] = []
         started, silent, t0 = False, 0, time.time()

@@ -1,0 +1,87 @@
+"""시스템 트레이 아이콘: 검은 화면에 녹색 줄 (캐런 얼굴).
+
+왼쪽 클릭 = 말하기 (코파일럿 키와 같음). 오른쪽 클릭 메뉴 = 말하기 / 창 보기 / '캐런' 호출어 켜고 끄기 / 종료.
+듣는 중·생각 중에는 아이콘의 줄 모양이 바뀐다.
+"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Callable
+
+from PIL import Image, ImageDraw, ImageFilter
+
+from .config import ROOT
+
+ICO = ROOT / "data" / "karen.ico"
+GREEN = (61, 255, 110, 255)
+TITLES = {"loading": "준비 중…", "idle": "대기 중", "listening": "듣는 중…", "thinking": "생각 중…"}
+
+
+def draw(size: int = 64, shape: str = "idle") -> Image.Image:
+    """shape: idle(잔물결) / listening(큰 물결) / thinking(혹 하나)."""
+    s = size * 4  # 크게 그려서 줄이면 선이 매끈함
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([0, 0, s - 1, s - 1], radius=int(s * 0.2), fill=(0, 0, 0, 255),
+                        outline=(30, 110, 55, 255), width=max(2, s // 28))
+    cy, pts = s / 2, []
+    for i in range(41):
+        x = i / 40
+        env = math.sin(math.pi * x) ** 1.3
+        if shape == "listening":
+            y = s * 0.22 * env * math.sin(x * 15)
+        elif shape == "thinking":
+            y = -s * 0.2 * math.exp(-(((x - 0.62) / 0.12) ** 2))
+        else:
+            y = s * 0.09 * env * math.sin(x * 2 * math.pi)
+        pts.append((s * 0.14 + x * s * 0.72, cy + y))
+    glow = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    ImageDraw.Draw(glow).line(pts, fill=(20, 200, 80, 255), width=int(s * 0.13), joint="curve")
+    img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(s * 0.04)))
+    d.line(pts, fill=GREEN, width=int(s * 0.065), joint="curve")
+    return img.resize((size, size), Image.LANCZOS)
+
+
+def save_ico() -> Path:
+    """바로가기용 .ico (여러 크기)."""
+    ICO.parent.mkdir(parents=True, exist_ok=True)
+    draw(256).save(ICO, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    return ICO
+
+
+class Tray:
+    def __init__(self, on_talk: Callable[[], None], on_show: Callable[[], None],
+                 on_toggle_wake: Callable[[], None], wake_on: Callable[[], bool], on_quit: Callable[[], None]):
+        import pystray
+        from pystray import Menu, MenuItem
+
+        self.images = {k: draw(64, k) for k in ("idle", "listening", "thinking")}
+        menu = Menu(
+            MenuItem("말하기", lambda: on_talk(), default=True),  # default = 아이콘 왼쪽 클릭
+            MenuItem("창 보기", lambda: on_show()),
+            MenuItem("'캐런' 호출어 듣기", lambda: on_toggle_wake(), checked=lambda item: wake_on()),
+            Menu.SEPARATOR,
+            MenuItem("Karen 종료", lambda: on_quit()),
+        )
+        self.icon = pystray.Icon("Karen", self.images["idle"], "Karen — 준비 중…", menu)
+        self.state = ""
+
+    def start(self) -> "Tray":
+        self.icon.run_detached()
+        return self
+
+    def stop(self) -> None:
+        try:
+            self.icon.stop()
+        except Exception:
+            pass
+
+    def on_event(self, kind: str, value) -> None:
+        """io.subscribe 로 받는 상태 알림 → 아이콘 모양과 툴팁 갱신."""
+        if kind != "state" or value == self.state:
+            return
+        self.state = value
+        shape = value if value in ("listening", "thinking") else "idle"
+        self.icon.icon = self.images[shape]
+        self.icon.title = f"Karen — {TITLES.get(value, value)}"

@@ -156,7 +156,13 @@ class KarenGUI:
     # --- 메인 스레드 ---
     def _on(self, kind: str, v) -> None:
         now = time.time()
-        if kind == "state":
+        if kind == "show":  # 트레이 '창 보기'
+            self.show()
+            self.hide_at = now + self.hide_after
+        elif kind == "quit":  # 트레이 '종료'
+            self.quit()
+            return
+        elif kind == "state":
             self.state = v
             if v == "listening":
                 self.heard_text, self.lines = "", []
