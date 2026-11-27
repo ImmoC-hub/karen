@@ -29,6 +29,7 @@ class Config:
     chat_model: str | None
     stt_model: str
     stt_language: str
+    stt: dict
     capture: dict
     watch: dict
     wake: dict
@@ -61,6 +62,7 @@ def load_config(path: Path | None = None) -> Config:
         chat_model=raw["router"].get("chat_model"),
         stt_model=raw.get("stt", {}).get("model", "small"),
         stt_language=raw.get("stt", {}).get("language", "ko"),
+        stt=raw.get("stt", {}),
         capture=raw.get("capture", {}),
         watch=raw.get("watch", {}),
         wake=raw.get("wake", {}),

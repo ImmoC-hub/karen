@@ -20,9 +20,13 @@ base_url = "https://factchat-cloud.mindlogic.ai/v1/gateway/claude"
 model = "claude-haiku-5-5"
 
 [stt]
-# faster-whisper 모델: tiny/base/small/medium. 첫 실행 때 모델을 내려받음 (small ≈ 460MB)
+# 호출어('캐런') 감지용 faster-whisper 모델 (CPU): tiny/base/small/medium. 첫 실행 때 내려받음 (small ≈ 460MB)
 model = "small"
 language = "ko"
+# 명령 받아쓰기용 OpenVINO 모델 폴더 (Intel 내장 GPU, pip install openvino-genai). "" 이면 위 model 로 받아씀. 내려받기:
+#   python -c "from huggingface_hub import snapshot_download as d; d('OpenVINO/whisper-large-v3-turbo-int8-ov', local_dir='data/stt/whisper-large-v3-turbo-int8-ov')"
+command_model = "data/stt/whisper-large-v3-turbo-int8-ov"
+device = "GPU"
 
 [wake]
 # --gui 모드에서 "캐런"이라고 부르면 깨어남. false면 코파일럿 키만 사용

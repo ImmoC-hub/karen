@@ -1,5 +1,6 @@
 anthropic
 faster-whisper
+openvino-genai  # 명령 받아쓰기 (Intel 내장 GPU)
 sounddevice
 supertonic==1.3.1
 numpy
