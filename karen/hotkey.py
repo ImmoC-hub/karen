@@ -131,6 +131,7 @@ class KeyGate(_Hook):
       ctrl_tap    : Ctrl만 눌렀다 뗌              → 빠른 실행 목록
       quick, n    : Ctrl+번호, 또는 목록이 떠 있을 때 번호
       menu_close  : 목록이 떠 있을 때 Esc(삼킴) 또는 다른 키(안 삼킴)
+      esc         : 목록 없이 창만 떠 있을 때 Esc(삼킴, Ctrl/Alt 없이) → 끄기
     """
 
     def __init__(self, on_event: Callable[[str, object], None]):
@@ -180,4 +181,8 @@ class KeyGate(_Hook):
             if vk == VK_ESCAPE:
                 self._eaten.add(vk)
                 return True
+        elif vk == VK_ESCAPE and not self._ctrl and w != WM_SYSKEYDOWN:  # Ctrl+Esc(시작 메뉴)·Alt+Esc는 그대로
+            self.on_event("esc", None)
+            self._eaten.add(vk)
+            return True
         return False
