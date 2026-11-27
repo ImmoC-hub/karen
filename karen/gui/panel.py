@@ -1,0 +1,189 @@
+"""캐런 창 바로 위에 붙는 패널: 글자 입력창 / 빠른 실행 목록 (KarenGUI에 섞여 들어가는 믹스인)."""
+from __future__ import annotations
+
+import time
+import tkinter as tk
+
+from .. import quick
+from .theme import BG, BORDER, BTN, BTN_HOT, DIM, FONT, GLOW2, GREEN, SCREEN, TEXT
+from .winapi import (HWND_TOPMOST, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                     _force_foreground, _work_area, setup_toolwindow, user32)
+
+
+class PanelMixin:
+    def _build_panel(self) -> None:
+        """캐런 창 바로 위: 입력창 또는 빠른 실행 목록."""
+        S = self.px
+        p = self.panel = tk.Toplevel(self.root)
+        p.overrideredirect(True)
+        p.attributes("-topmost", True)
+        p.configure(bg=BORDER)
+        self.PW = self.W  # 캐런 창과 같은 너비
+        body = tk.Frame(p, bg=BG)
+        body.pack(fill="both", expand=True, padx=1, pady=1)
+        head = tk.Frame(body, bg=BG)
+        head.pack(fill="x", padx=S(10), pady=(S(7), S(5)))
+        tk.Label(head, text="KAREN", fg=GREEN, bg=BG, font=("Consolas", 9, "bold")).pack(side="left")
+        self.ptitle = tk.Label(head, fg=DIM, bg=BG, font=(FONT, 8))
+        self.ptitle.pack(side="left", padx=(S(8), 0))
+        close = tk.Label(head, text="✕", fg=DIM, bg=BG, font=("Segoe UI", 9), cursor="hand2")
+        close.pack(side="right")
+        close.bind("<Button-1>", lambda e: self.close_panel())
+        self.pcontent = tk.Frame(body, bg=BG)
+        self.pcontent.pack(fill="x")
+        self.entry = tk.Entry(self.pcontent, bg=SCREEN, fg=TEXT, insertbackground=GREEN, relief="flat",
+                              font=(FONT, 11), highlightthickness=1, highlightbackground=GLOW2,
+                              highlightcolor=GREEN)
+        for key in ("<Return>", "<KP_Enter>"):
+            self.entry.bind(key, lambda e: self._submit())
+        self.entry.bind("<Escape>", lambda e: self.close_panel())
+        self.entry.bind("<FocusOut>", lambda e: self.root.after(200, self._focus_check))
+        self.rows = tk.Frame(self.pcontent, bg=BG)
+        self.phint = tk.Label(body, fg=DIM, bg=BG, font=(FONT, 8), anchor="w")
+        self.phint.pack(fill="x", padx=S(11), pady=(S(5), S(7)))
+        p.update()
+        self.phwnd = user32.GetAncestor(p.winfo_id(), 2)
+        setup_toolwindow(self.phwnd)
+        user32.ShowWindow(self.phwnd, SW_HIDE)
+
+    # --- 위 패널 (메인 스레드) ---
+    def _sync_gate(self) -> None:
+        """후킹이 Enter/Ctrl을 가로챌지: 캐런 창이 떠 있고, 확인 대기 중이 아니고, 입력창에 치는 중이 아닐 때만."""
+        self.gate.active = self.visible and self.pending is None and self.mode != "input"
+        self.gate.menu_open = self.mode == "menu"
+
+    def _place_panel(self) -> None:
+        """캐런 창 바로 위에 같은 너비로 붙임 (캐런 창 높이가 바뀌면 _place가 다시 부름)."""
+        self.panel.update_idletasks()
+        self.root.update_idletasks()
+        h = self.panel.winfo_reqheight()
+        _, _, right, bottom = _work_area()
+        m = self.px(14)
+        x = right - self.W - m
+        y = bottom - self.root.winfo_reqheight() - m - self.px(8) - h
+        self.panel.geometry(f"{self.PW}x{h}+{x}+{y}")
+        # 처음 한 번은 Tk가 위치를 무시하고 (0,0)에 둬서 직접도 옮김
+        user32.SetWindowPos(self.phwnd, HWND_TOPMOST, x, y, self.PW, h, SWP_NOACTIVATE)
+
+    def open_input(self, text: str = "", cursor: int | None = None) -> None:
+        if self.pending:
+            return
+        if self.state == "listening":  # 말하다가 글자로 바꿈 → 녹음은 버림
+            self.on_command(quick.CANCEL)
+        S = self.px
+        if self.mode != "input":
+            self.prev_fg = user32.GetForegroundWindow()
+        self.mode = "input"
+        self.rows.pack_forget()
+        self.entry.pack(fill="x", padx=S(10), ipady=S(5))
+        self.entry.delete(0, "end")
+        self.entry.insert(0, text)
+        self.entry.icursor(len(text) if cursor is None else cursor)
+        self.ptitle.configure(text="글자로 말하기")
+        self.phint.configure(text="Enter 보내기 · Esc 닫기")
+        self._place_panel()
+        user32.ShowWindow(self.phwnd, SW_SHOW)
+        user32.SetWindowPos(self.phwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE)
+        _force_foreground(self.phwnd)
+        self.entry.focus_force()
+        self.show()
+        self._sync_gate()
+
+    def open_menu(self) -> None:
+        if self.pending:
+            return
+        S = self.px
+        if self.mode == "input":
+            self.close_panel()
+        self.menu_items = quick.items()
+        self.mode = "menu"
+        self._menu_by_hold = False
+        self.entry.pack_forget()
+        for w in self.rows.winfo_children():
+            w.destroy()
+        for i, q in enumerate(self.menu_items, 1):
+            row = tk.Frame(self.rows, bg=BG, cursor="hand2")
+            row.pack(fill="x", pady=(0, S(2)))
+            key = tk.Label(row, text=str(i % 10), fg=GREEN, bg=BTN, font=("Consolas", 10, "bold"), width=2)
+            key.pack(side="left", padx=(0, S(8)))
+            name = tk.Label(row, text=q.label, fg=TEXT, bg=BG, font=(FONT, 10), anchor="w")
+            name.pack(side="left", fill="x", expand=True)
+            for w in (row, key, name):
+                w.bind("<Button-1>", lambda e, n=i: self._run_quick(n))
+                w.bind("<Enter>", lambda e, r=row, nm=name: (r.configure(bg=BTN_HOT), nm.configure(bg=BTN_HOT)))
+                w.bind("<Leave>", lambda e, r=row, nm=name: (r.configure(bg=BG), nm.configure(bg=BG)))
+        self.rows.pack(fill="x", padx=S(10))
+        self.ptitle.configure(text="빠른 실행")
+        self.phint.configure(text="번호 누르기 (Ctrl+번호도 됨) · Esc 닫기")
+        self._place_panel()
+        user32.ShowWindow(self.phwnd, SW_SHOWNOACTIVATE)  # 목록은 포커스를 안 뺏음 (번호는 후킹으로 받음)
+        user32.SetWindowPos(self.phwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+        self.menu_close_at = time.time() + 10
+        self.show()
+        self._sync_gate()
+
+    def close_panel(self, restore: bool = True) -> None:
+        if self.mode is None:
+            return
+        was_input = self.mode == "input"
+        self.mode = None
+        user32.ShowWindow(self.phwnd, SW_HIDE)
+        if was_input and restore and self.prev_fg:
+            user32.SetForegroundWindow(self.prev_fg)  # 원래 쓰던 창으로 돌려줌
+        self.prev_fg = 0
+        self.hide_at = max(self.hide_at, time.time() + self.hide_after)
+        self._sync_gate()
+
+    def _focus_check(self) -> None:
+        """입력창 밖을 클릭하면 닫기."""
+        if self.mode != "input":
+            return
+        try:
+            focused = self.panel.focus_get()
+        except (KeyError, tk.TclError):
+            focused = None
+        if focused is None:
+            self.close_panel(restore=False)
+
+    def _submit(self) -> None:
+        text = self.entry.get().strip()
+        self.close_panel()
+        if text:
+            self.heard_text, self.lines = f"“{text}”", []
+            self.on_command(text)
+            self._relayout()
+
+    def _run_quick(self, n: int) -> None:
+        items = self.menu_items if self.mode == "menu" else quick.items()
+        if self.mode == "menu":
+            self.close_panel()
+        if not 1 <= n <= len(items):
+            return
+        q = items[n - 1]
+        if q.template is not None:  # 과목명 같은 빈칸이 있음 → 입력창을 채워서 열기
+            pos = q.template.find("{}")
+            self.open_input(q.template.replace("{}", ""), max(pos, 0))
+        else:
+            self.on_command((q.label, q.calls))
+
+    def _on_key(self, kind: str, v) -> None:
+        if kind == "enter":
+            self.open_input()
+        elif kind == "ctrl_down":
+            self.root.after(350, self._ctrl_hold)
+        elif kind == "ctrl_tap":
+            if self.mode != "menu":
+                self.open_menu()
+            elif self._menu_by_hold:  # 꾹 눌러서 연 목록은 손을 떼도 남겨 둠
+                self._menu_by_hold = False
+            else:  # 목록이 떠 있을 때 Ctrl을 한 번 더 = 닫기
+                self.close_panel()
+        elif kind == "quick":
+            self._run_quick(int(v))
+        elif kind == "menu_close" and self.mode == "menu":
+            self.close_panel()
+
+    def _ctrl_hold(self) -> None:
+        if self.gate.ctrl_clean and self.gate.active and self.mode is None:
+            self.open_menu()
+            self._menu_by_hold = True
