@@ -4,7 +4,7 @@
 # 도구(makeappx·signtool)는 NuGet의 Microsoft.Windows.SDK.BuildTools 를 $Work\tools\pkg 에 풀어 둔 것.
 param(
     [string]$Work = "C:\Users\aig03\VSCode\Karen_msix",
-    [string]$Version = "1.0.0.0"
+    [string]$Version = "1.0.4.0"  # 아이콘을 바꾸면 올려야 Windows 아이콘 캐시가 새로 읽음
 )
 $ErrorActionPreference = "Stop"
 $Root = Resolve-Path (Join-Path $PSScriptRoot "..\..")
@@ -23,14 +23,44 @@ Set-Content -Encoding UTF8 "$Layout\Public\readme.txt" "Copilot key provider pub
     Replace("{{PUBLISHER}}", $Publisher).Replace("{{VERSION}}", $Version).
     Replace("{{SCRIPT}}", (Join-Path $Root "Karen.pyw")) |
     Set-Content -Encoding UTF8 "$Layout\AppxManifest.xml"
+# 아이콘은 트레이와 같은 그림(karen.tray.draw)을 크기마다 새로 그림.
+# 시작 메뉴·검색·작업 관리자·코파일럿 키 설정은 targetsize-*(_altform-unplated) 판을 쓰는데,
+# 없으면 44px 그림을 늘리거나 색 판 위에 얹어서 트레이와 달라 보인다.
+Push-Location $Root
 python -c @"
-from PIL import Image
-im = Image.open(r'$Root\data\karen.ico'); im.load()
-im = im.convert('RGBA')
-for name, s in [('StoreLogo', 50), ('Square150x150Logo', 150), ('Square44x44Logo', 44)]:
-    im.resize((s, s), Image.LANCZOS).save(rf'$Layout\Assets\{name}.png')
+from karen.tray import draw
+A = r'$Layout\Assets'
+def save(name, size):
+    draw(size).save(rf'{A}\{name}.png')
+for base, s in [('StoreLogo', 50), ('Square150x150Logo', 150), ('Square44x44Logo', 44)]:
+    save(base, s)
+    for scale in (100, 125, 150, 200, 400):
+        save(f'{base}.scale-{scale}', round(s * scale / 100))
+for t in (16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256):
+    save(f'Square44x44Logo.targetsize-{t}', t)
+    save(f'Square44x44Logo.targetsize-{t}_altform-unplated', t)
+    save(f'Square44x44Logo.targetsize-{t}_altform-lightunplated', t)
 "@
-if ($LASTEXITCODE) { throw "아이콘 만들기 실패" }
+$code = $LASTEXITCODE; Pop-Location
+if ($code) { throw "아이콘 만들기 실패" }
+
+# 외부 위치 패키지(AllowExternalContent)는 로고를 패키지가 아니라 ExternalLocation(=파이썬 폴더)에서 찾는다.
+# 없으면 시작 메뉴·검색에 빈 기본 아이콘이 뜸 → 파이썬 폴더의 Assets 에도 같은 그림을 둠.
+$ExtAssets = Join-Path $Python "Assets"
+if (Test-Path $ExtAssets) { Remove-Item -Recurse -Force $ExtAssets }
+Copy-Item -Recurse "$Layout\Assets" $ExtAssets
+
+# 크기별 아이콘을 고를 수 있게 resources.pri 만들기
+$MakePri = Join-Path $Bin.FullName "x64\makepri.exe"
+$PriCfg = "$Work\priconfig.xml"
+& $MakePri createconfig /cf $PriCfg /dq ko-KR /pv 10.0.0 /o | Out-Null
+if ($LASTEXITCODE) { throw "makepri createconfig 실패" }
+# 기본 설정은 배율별 리소스 팩(resources.scale-*.pri)으로 쪼개는데, 패키지 하나뿐이라 다 한 파일에 넣음
+$x = [xml](Get-Content -Raw $PriCfg)
+$x.resources.SelectNodes("packaging") | ForEach-Object { [void]$x.resources.RemoveChild($_) }
+$x.Save($PriCfg)
+& $MakePri new /pr $Layout /cf $PriCfg /mn "$Layout\AppxManifest.xml" /of "$Layout\resources.pri" /o | Out-Null
+if ($LASTEXITCODE) { throw "makepri new 실패" }
 
 # 2) 묶기
 $Msix = "$Work\Karen.msix"

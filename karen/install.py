@@ -21,15 +21,32 @@ def install() -> Path:
     from .tray import save_ico
 
     ico = save_ico()
-    pyw = Path(sys.executable).with_name("pythonw.exe")  # 콘솔 창 없이 실행
     lnk = win32com.client.Dispatch("WScript.Shell").CreateShortcut(str(LNK))
-    lnk.TargetPath = str(pyw)
-    lnk.Arguments = f'"{ROOT / "Karen.pyw"}"'
+    pfn = _package_family()
+    if pfn:  # MSIX 패키지로 켜야 작업 관리자·알림 영역 설정에 파이썬 대신 'Karen'과 캐런 아이콘이 보임
+        lnk.TargetPath = str(Path(os.environ["WINDIR"]) / "explorer.exe")
+        lnk.Arguments = f"shell:AppsFolder\\{pfn}!Karen"
+    else:
+        lnk.TargetPath = str(Path(sys.executable).with_name("pythonw.exe"))  # 콘솔 창 없이 실행
+        lnk.Arguments = f'"{ROOT / "Karen.pyw"}"'
     lnk.WorkingDirectory = str(ROOT)
     lnk.IconLocation = str(ico)
     lnk.Description = "Karen 음성 비서"
     lnk.Save()
     return LNK
+
+
+def _package_family() -> str:
+    """packaging/msix/build.ps1 로 깐 KarenAssistant 패키지의 PackageFamilyName (없으면 "")."""
+    import subprocess
+
+    try:
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "(Get-AppxPackage KarenAssistant).PackageFamilyName"],
+            capture_output=True, text=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
+        return out.stdout.strip()
+    except Exception:
+        return ""
 
 
 def remove() -> bool:
