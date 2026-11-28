@@ -138,12 +138,12 @@ class Checker:
                 try:
                     ok = ensure_login(page)
                 except Exception as e:
-                    self.fatal = ("사캠에 접속하지 못했어요 (네트워크 확인 필요). " if _is_network(e) else "사캠 접속 오류: ") + \
+                    self.fatal = ("사캠에 접속을 못 했어 (네트워크 확인해 봐). " if _is_network(e) else "사캠 접속 오류: ") + \
                         f"{type(e).__name__}: {str(e).splitlines()[0][:100]}"
                     return
                 if not ok:
-                    self.fatal = ("사캠 로그인에 실패했어요. 비밀번호가 바뀌었으면 터미널에서 "
-                                  "`python -m karen.lms setpw` 를 해 주세요.")
+                    self.fatal = ("사캠 로그인에 실패했어. 비밀번호 바꿨으면 터미널에서 "
+                                  "`python -m karen.lms setpw` 해 줘.")
                     return
                 for i, c in enumerate(self.courses, 1):
                     if self._stop.is_set():
@@ -154,7 +154,7 @@ class Checker:
                         self._course(page, c, f, seen, first_run)
                     except Exception as e:
                         kind = "네트워크 문제" if _is_network(e) else "오류"
-                        f.errors.append(f"{kind}로 확인을 못 끝냈어요 ({type(e).__name__}: {str(e).splitlines()[0][:90]})")
+                        f.errors.append(f"{kind}로 확인을 못 끝냈어 ({type(e).__name__}: {str(e).splitlines()[0][:90]})")
                     self.results.append(f)
                     _save_seen(seen)
         except Exception as e:
@@ -177,7 +177,7 @@ class Checker:
 
         self.now_doing = f"{c.name} 여는 중"
         if not _open_course(page, c):
-            f.errors.append("사캠 강의실에서 과목을 찾지 못했어요.")
+            f.errors.append("사캠 강의실에서 과목을 못 찾았어.")
             return
         cdir = self.cfg.semester_dir / c.folder
         have = LocalFiles(cdir)
@@ -274,7 +274,7 @@ class Checker:
                              lambda: page.goto(url, wait_until="domcontentloaded"))
                 content = info.get("boarditem_content") or ""
             except Exception as e:
-                f.errors.append(f"공지 '{n.get('boarditem_title')}' 본문을 못 읽었어요 ({type(e).__name__})")
+                f.errors.append(f"공지 '{n.get('boarditem_title')}' 본문을 못 읽었어 ({type(e).__name__})")
             from ..lms.summary import summarize
 
             self.now_doing = f"{c.name} 공지 요약"
@@ -333,7 +333,7 @@ class Checker:
         if state == "same":
             return
         if state == "ambiguous":
-            msg = f"'{name}'이(가) 사캠에서 바뀐 것 같은데 같은 이름 파일이 여러 곳에 있어서 갱신하지 않았어요."
+            msg = f"'{name}'이(가) 사캠에서 바뀐 것 같은데 같은 이름 파일이 여러 군데 있어서 안 바꿨어."
             if msg not in f.errors:
                 f.errors.append(msg)
             return
@@ -424,9 +424,9 @@ class Checker:
             parts.append(f"새 공지 {nn}개")
         if nv:
             parts.append(f"새 영상 {nv}개")
-        head = "사캠 확인 끝: " + (", ".join(parts) if parts else "새로운 건 없어요") + "."
+        head = "사캠 확인 끝: " + (", ".join(parts) if parts else "새로운 건 없어") + "."
         if uw:
-            head += f" 볼 영상이 {uw}개 남았어요."
+            head += f" 볼 영상 {uw}개 남았어."
         lines = [head]
         for r in R:
             for t in r.tasks:
@@ -492,8 +492,8 @@ h1{{color:#5bff8a;font-size:22px}} h2{{color:#9fe8b0;font-size:16px;border-botto
 a{{color:#7cc7ff}} .d{{color:#8aa892;font-size:13px}} .err{{color:#ff8080}} p.note{{color:#8aa892;font-size:12px}}
 </style>
 <h1>사캠 확인 · {time.strftime('%Y-%m-%d %H:%M')}</h1>
-{''.join(sec) or '<p>새로운 건 없어요.</p>'}
-<p class=note>공지 링크는 사캠에서 그 과목 강의실이 열려 있어야 바로 보여요 (아니면 사캠 홈으로 갈 수 있어요).</p>
+{''.join(sec) or '<p>새로운 건 없어.</p>'}
+<p class=note>공지 링크는 사캠에서 그 과목 강의실이 열려 있어야 바로 보여 (아니면 사캠 홈으로 갈 수 있어).</p>
 </html>""", encoding="utf-8")
         return out
 
@@ -532,7 +532,7 @@ def lms_check() -> ToolResult:
 
     c.on_end = on_end
     c.start()
-    return ToolResult(f"사캠 확인을 시작할게요 ({len(cfg.courses)}과목). 끝나면 알려드릴게요.")
+    return ToolResult(f"사캠 확인 시작할게 ({len(cfg.courses)}과목). 끝나면 알려 줄게.")
 
 
 def shutdown() -> str | None:
@@ -540,4 +540,4 @@ def shutdown() -> str | None:
     if c is None:
         return None
     c.stop()
-    return "사캠 확인을 멈췄어요."
+    return "사캠 확인 멈췄어."

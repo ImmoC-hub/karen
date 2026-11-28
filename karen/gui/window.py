@@ -167,7 +167,7 @@ class KarenGUI(PanelMixin, FaceMixin):
         elif kind == "level":
             self.target_level = float(v or 0.0)
         elif kind == "heard":
-            self.heard_text = f"“{v}”" if v else "(아무 말도 못 들었어요)"
+            self.heard_text = f"“{v}”" if v else "(아무 말도 못 들었어)"
             self.lines, self.error_text, self.link = [], "", ""  # 새 명령 (글자 입력은 'listening'을 안 거침)
             self.show()
         elif kind == "error":  # 도구 실패: 붉은 글씨로, 일반 대답보다 조금 더 오래 보임
@@ -293,7 +293,7 @@ class KarenGUI(PanelMixin, FaceMixin):
         t = f if full else self.top  # 전체화면이면 말풍선·글씨도 검은 화면 위에, 아니면 본체 위 투명 영역에
         self.top.delete("ui")
         f.delete("ui")
-        status = "확인해 주세요" if self.pending else STATUS.get(self.state, "")
+        status = "확인해 줘" if self.pending else STATUS.get(self.state, "")
         if self.progress and not self.pending:
             status = self.progress
         if tts.busy() and self.state in ("idle", "thinking") and not self.pending:

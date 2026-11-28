@@ -95,7 +95,7 @@ class WeekCapturer(Watcher):
         return head
 
     def summary(self) -> str:
-        return self.result_text or f"{self.label} 캡처를 못 했어요. " + (self.log[-1] if self.log else "")
+        return self.result_text or f"{self.label} 캡처를 못 했어. " + (self.log[-1] if self.log else "")
 
     @property
     def failed(self) -> bool:
@@ -120,14 +120,14 @@ class WeekCapturer(Watcher):
                     self.log.append("오류: 사이버캠퍼스 로그인 실패")
                     return
                 if not _open_course(page, self.course):
-                    self.log.append(f"오류: 강의실에서 '{self.course.name}'을 찾지 못했어요.")
+                    self.log.append(f"오류: 강의실에서 '{self.course.name}'을 못 찾았어.")
                     return
                 rows = [r for r in page.evaluate(_ROWS_JS)
                         if r["badge"] == "동영상" and r["id"] and r["week"] and int(r["week"]) == self.week]
                 self.videos = [Video(r["id"], self.week, r["title"], 0, datetime.now(), datetime.now()) for r in rows]
                 self.total = len(self.videos)
                 if not self.videos:
-                    self.log.append(f"{self.week}주차에는 동영상이 없어요.")
+                    self.log.append(f"{self.week}주차에는 동영상이 없어.")
                     return
                 self.work.mkdir(parents=True, exist_ok=True)
                 for v in self.videos:
@@ -149,7 +149,7 @@ class WeekCapturer(Watcher):
                 self._make_pdf()
             except Exception as e:
                 self.log.append(f"오류: PDF 만들기 실패 {type(e).__name__}: {e}")
-                self.result_text = f"{self.label} 캡처는 했는데 PDF를 못 만들었어요. (그림은 {self.work})"
+                self.result_text = f"{self.label} 캡처는 했는데 PDF를 못 만들었어. (그림은 {self.work})"
             self.finished = True
             if self.on_end:
                 try:
@@ -282,7 +282,7 @@ class WeekCapturer(Watcher):
         if not self.shots:
             shutil.rmtree(self.work, ignore_errors=True)
             if not self.result_text:
-                self.result_text = f"{self.label} 캡처한 장면이 없어요. " + (self.log[-1] if self.log else "")
+                self.result_text = f"{self.label} 캡처한 장면이 없어. " + (self.log[-1] if self.log else "")
             return
         from ..organize_files import _unique
 
@@ -334,9 +334,9 @@ class WeekCapturer(Watcher):
         shutil.rmtree(self.work, ignore_errors=True)
         self.out = out
         fails = [x for x in self.log if x.startswith("실패:")]
-        head = (f"{self.label} 캡처 끝! 영상 {self.done}/{self.total}개, 장면 {total}장을 PDF로 만들었어요."
+        head = (f"{self.label} 캡처 끝! 영상 {self.done}/{self.total}개, 장면 {total}장 PDF로 만들었어."
                 if self.done == self.total else
-                f"{self.label} 캡처를 일부만 했어요 ({self.done}/{self.total}개). 찍은 {total}장은 PDF로 만들었어요.")
+                f"{self.label} 캡처를 일부만 했어 ({self.done}/{self.total}개). 찍은 {total}장은 PDF로 만들었어.")
         self.result_text = "\n".join([head, f"  {out}", *fails])
 
 
@@ -371,18 +371,18 @@ def capture_lecture_week(course: str, week: int) -> ToolResult:
     from ..organize_files import resolve_course, resolve_course_smart
 
     if active():
-        return ToolResult("이미 캡처하고 있어요. " + _active.status())
+        return ToolResult("이미 캡처하고 있거든. " + _active.status())
     cfg = load_config()
     c = resolve_course_smart(cfg, course or "")
     if c is None:
-        return ToolResult(f"'{course}'는 제가 모르는 과목이에요. 등록된 과목은 {', '.join(x.name for x in cfg.courses)}예요.",
+        return ToolResult(f"'{course}'는 내가 모르는 과목인데? 등록된 과목은 {', '.join(x.name for x in cfg.courses)}야.",
                           ok=False)
     try:
         week = int(week)
     except (TypeError, ValueError):
-        return ToolResult("몇 주차인지 숫자로 알려 주세요. 예: '컴구 13주차 캡처'", ok=False)
+        return ToolResult("몇 주차인지 숫자로 말해 줘. 예: '컴구 13주차 캡처'", ok=False)
     if get_credentials() is None:
-        return ToolResult("사캠 계정이 저장돼 있지 않아요. 터미널에서 `python -m karen.lms setpw` 먼저 해주세요.", ok=False)
+        return ToolResult("사캠 계정이 저장 안 돼 있어. 터미널에서 `python -m karen.lms setpw` 먼저 해 줘.", ok=False)
     _active = w = WeekCapturer(c, week)
     started = time.time()
 
@@ -394,7 +394,7 @@ def capture_lecture_week(course: str, week: int) -> ToolResult:
 
     w.on_end = on_end
     w.start()
-    return ToolResult(f"{c.name} {week}주차 영상을 10초 간격으로 캡처할게요. 끝나면 PDF 위치를 알려드릴게요.")
+    return ToolResult(f"{c.name} {week}주차 영상을 10초 간격으로 캡처할게. 끝나면 PDF 어디 있는지 알려 줄게.")
 
 
 def stop() -> str | None:
@@ -402,4 +402,4 @@ def stop() -> str | None:
     if w is None:
         return None
     w.stop()
-    return "영상 캡처를 멈췄어요. " + (w.summary() if w.finished else "")
+    return "영상 캡처 멈췄어. " + (w.summary() if w.finished else "")

@@ -19,7 +19,7 @@ def _exec(tool, call, **extra) -> ToolResult:
         return tool.fn(**call.args, **extra)
     except Exception as e:
         traceback.print_exc()
-        return ToolResult(f"앗, 하다가 문제가 생겼어요. ({type(e).__name__}: {e})", ok=False)
+        return ToolResult(f"앗, 하다가 문제가 생겼어. ({type(e).__name__}: {e})", ok=False)
 
 
 def _done(call, res: ToolResult, t0: float) -> None:
@@ -37,9 +37,9 @@ def run_calls(calls) -> None:
         if call.name == "run_skill":  # 스킬은 단계들로 펼쳐서 실행
             sk = skills.find(call.args.get("name", ""))
             if sk is None:
-                io.error(f"'{call.args.get('name')}' 스킬은 아직 없어요.")
+                io.error(f"'{call.args.get('name')}' 스킬은 아직 없는데?")
                 continue
-            io.say(f"'{sk.name}' 시작할게요. ⚡ {len(sk.steps)}단계")
+            io.say(f"'{sk.name}' 시작할게. ⚡ {len(sk.steps)}단계")
             run_calls(sk.steps)  # 단계 안에 run_skill은 저장 단계에서 막혀 있어 무한반복 없음
             continue
         tool = registry.get(call.name)
@@ -51,10 +51,10 @@ def run_calls(calls) -> None:
                 _done(call, preview, t0)
                 continue
             io.say(preview.text)
-            if not io.confirm("이대로 진행할까요?"):
+            if not io.confirm("이대로 할까?"):
                 history.record(call.name, call.args, True, "취소", time.time() - t0)
                 convo.add("assistant", f"[{call.name} 취소됨]")
-                io.say("알겠어요, 그대로 둘게요.")
+                io.say("알았어, 그대로 둘게.")
                 continue
             t0 = time.time()
         _done(call, _exec(tool, call), t0)
@@ -71,7 +71,7 @@ def handle(router, text: str) -> None:
         return
     sk = skills.match_trigger(text)  # 1) 로컬 트리거: LLM 안 거침
     if sk is not None:
-        io.say(f"'{sk.name}' 시작할게요. ⚡ {len(sk.steps)}단계")
+        io.say(f"'{sk.name}' 시작할게. ⚡ {len(sk.steps)}단계")
         run_calls(sk.steps)
         return
     result = router.route(text, context)  # 2) 작업이면 LLM이 도구 선택
@@ -87,7 +87,7 @@ def chat(router, text: str, fallback: str = "") -> None:
     except Exception:
         traceback.print_exc()
         reply = ""
-    reply = reply or fallback or "음, 제가 잘 못 알아들었어요. 한 번만 다시 말해 주실래요?"
+    reply = reply or fallback or "응? 잘 못 알아들었어. 한 번만 다시 말해 줘."
     convo.add("assistant", reply)
     io.say(reply)
 
@@ -110,7 +110,7 @@ def loop(router, hint: str) -> None:
                     handle(router, text)
             except Exception as e:  # 한 명령이 실패해도 Karen은 계속 듣기
                 traceback.print_exc()
-                io.error(f"앗, 처리하다가 문제가 생겼어요. ({e})")
+                io.error(f"앗, 처리하다가 문제가 생겼어. ({e})")
 
 
 def shutdown() -> None:
@@ -169,7 +169,7 @@ def gui_main(cfg, args) -> None:
         if "voice" in ctx:
             v = ctx["voice"]
             v.wake = not v.wake
-            io.say("이제 '캐런'이라고 부르면 대답할게요." if v.wake else "호출어는 껐어요. 코파일럿 키로 불러 주세요.")
+            io.say("이제 '캐런'이라고 부르면 대답할게." if v.wake else "호출어는 껐어. 코파일럿 키로 불러.")
 
     tray = None
     try:
@@ -191,11 +191,11 @@ def gui_main(cfg, args) -> None:
             voice = ctx["voice"] = VoiceInput(cfg, wake=not args.no_wake, inbox=inbox, on_toggle=toggle_off)
             io.listen = voice.listen
             router = make_router(cfg, args.backend)
-            call = "'캐런'이라고 부르거나 코파일럿 키를 누르세요" if voice.wake else "코파일럿 키를 누르세요"
+            call = "'캐런'이라고 부르거나 코파일럿 키 눌러" if voice.wake else "코파일럿 키 눌러"
             loop(router, call)
         except Exception as e:
             traceback.print_exc()
-            io.error(f"시작하지 못했어요: {e}")
+            io.error(f"시작을 못 했어: {e}")
 
     threading.Thread(target=worker, daemon=True).start()
     try:

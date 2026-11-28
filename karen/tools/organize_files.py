@@ -156,20 +156,20 @@ def organize_files(course: str | None = None, dry_run: bool = False) -> ToolResu
         target = resolve_course_smart(cfg, course)
         if target is None:
             names = ", ".join(c.name for c in cfg.courses)
-            return ToolResult(f"'{course}'는 제가 모르는 과목이에요. 등록된 과목은 {names}예요.", ok=False)
+            return ToolResult(f"'{course}'는 내가 모르는 과목인데? 등록된 과목은 {names}야.", ok=False)
 
     moves, left = _plan(cfg, target)
     if not moves:
-        msg = "정리할 강의자료가 없어요. 다운로드 폴더가 깔끔하네요!"
+        msg = "정리할 강의자료가 없네. 웬일로 다운로드 폴더가 깔끔하다?"
         if left:
-            msg += f" (어느 과목인지 모르는 파일 {len(left)}개는 그대로 뒀어요)"
+            msg += f" (어느 과목인지 모르는 파일 {len(left)}개는 그대로 뒀어)"
         return ToolResult(msg)
 
-    lines = [f"파일 {len(moves)}개를 이렇게 옮길게요:" if dry_run else f"파일 {len(moves)}개를 강의 폴더에 정리해 뒀어요:"]
+    lines = [f"파일 {len(moves)}개 이렇게 옮길게:" if dry_run else f"파일 {len(moves)}개 강의 폴더에 정리해 놨어:"]
     for src, dst in moves:
         lines.append(f"  {src.name}  ->  {dst.parent.relative_to(cfg.lectures_root)}")
     if left:
-        lines.append(f"(어느 과목인지 모르는 파일 {len(left)}개는 그대로 뒀어요)")
+        lines.append(f"(어느 과목인지 모르는 파일 {len(left)}개는 그대로 뒀어)")
     if dry_run:
         return ToolResult("\n".join(lines), changed=True)
 
@@ -189,10 +189,10 @@ def organize_files(course: str | None = None, dry_run: bool = False) -> ToolResu
 )
 def undo_organize() -> ToolResult:
     if not LOG.exists():
-        return ToolResult("되돌릴 정리 기록이 없어요.")
+        return ToolResult("되돌릴 정리 기록이 없어.")
     rows = [json.loads(l) for l in LOG.read_text(encoding="utf-8").splitlines() if l.strip()]
     if not rows:
-        return ToolResult("되돌릴 정리 기록이 없어요.")
+        return ToolResult("되돌릴 정리 기록이 없어.")
     last = rows[-1]["batch"]
     batch = [r for r in rows if r["batch"] == last]
     restored = skipped = 0
@@ -205,7 +205,7 @@ def undo_organize() -> ToolResult:
             skipped += 1
     rest = [r for r in rows if r["batch"] != last]
     LOG.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rest), encoding="utf-8")
-    msg = f"파일 {restored}개를 다운로드 폴더로 되돌려 놨어요."
+    msg = f"파일 {restored}개 다운로드 폴더로 되돌려 놨어."
     if skipped:
-        msg += f" ({skipped}개는 이미 옮겨졌거나 원래 자리에 파일이 있어서 건너뛰었어요)"
+        msg += f" ({skipped}개는 이미 옮겨졌거나 원래 자리에 파일이 있어서 건너뛰었어)"
     return ToolResult(msg, changed=restored > 0)

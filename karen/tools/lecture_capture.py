@@ -110,7 +110,7 @@ class Capturer:
         self._stop.set()
         self._thread.join(timeout=10)
         if self.error:
-            return ToolResult(f"앗, 캡처하다가 문제가 생겼어요: {self.error} (저장된 장면 {len(self.frames)}장은 {self.workdir}에 있어요)", ok=False)
+            return ToolResult(f"앗, 캡처하다가 문제가 생겼어: {self.error} (저장된 장면 {len(self.frames)}장은 {self.workdir}에 있어)", ok=False)
         return frames_to_pdf(self.frames, self.out_pdf, self.workdir, self.auto_crop)
 
 
@@ -118,7 +118,7 @@ def frames_to_pdf(frames: list[Path], out_pdf: Path, workdir: Path, auto_crop: b
     """저장된 장면 이미지들을 PDF 한 개로 묶고 작업 폴더를 지운다."""
     if not frames:
         shutil.rmtree(workdir, ignore_errors=True)
-        return ToolResult("저장된 장면이 없어요. 화면이 계속 바뀌었거나 캡처 시간이 너무 짧았어요.", ok=False)
+        return ToolResult("저장된 장면이 없어. 화면이 계속 바뀌었거나 캡처 시간이 너무 짧았나 봐.", ok=False)
     box = _auto_crop_box(frames) if auto_crop else None
     imgs = [Image.open(p).convert("RGB") for p in frames]
     if box:
@@ -128,7 +128,7 @@ def frames_to_pdf(frames: list[Path], out_pdf: Path, workdir: Path, auto_crop: b
     for im in imgs:
         im.close()
     shutil.rmtree(workdir, ignore_errors=True)
-    return ToolResult(f"다 됐어요! 장면 {len(frames)}장을 PDF로 묶어 뒀어요:\n  {out_pdf}", changed=True)
+    return ToolResult(f"다 됐어! 장면 {len(frames)}장 PDF로 묶어 놨어:\n  {out_pdf}", changed=True)
 
 
 class FrameCollector:
@@ -176,12 +176,12 @@ _active: Capturer | None = None
 def start_lecture_capture(course: str, week: int | None = None) -> ToolResult:
     global _active
     if _active is not None:
-        return ToolResult("지금 이미 캡처하고 있어요. 끝내려면 '캡처 끝'이라고 말해 주세요.")
+        return ToolResult("이미 캡처하고 있거든. 끝내려면 '캡처 끝'이라고 말해.")
     cfg = load_config()
     c = resolve_course_smart(cfg, course)
     if c is None:
         names = ", ".join(x.name for x in cfg.courses)
-        return ToolResult(f"'{course}'는 제가 모르는 과목이에요. 등록된 과목은 {names}예요.", ok=False)
+        return ToolResult(f"'{course}'는 내가 모르는 과목인데? 등록된 과목은 {names}야.", ok=False)
     label = f"{week}주차" if week else time.strftime("%m%d_%H%M")
     out = _unique(cfg.semester_dir / c.folder / f"{c.name}_{label}_강의캡쳐.pdf")
     region, where = None, "모니터 전체"
@@ -194,7 +194,7 @@ def start_lecture_capture(course: str, week: int | None = None) -> ToolResult:
             region, where = list(w.rect), "강의 창"
     _active = Capturer(cfg, out, ROOT / "data" / f"capture_{int(time.time())}", region=region)
     _active.start()
-    return ToolResult(f"{c.name} {label} 캡처를 시작했어요 ({where}). 끝나면 '캡처 끝'이라고 말해주세요.")
+    return ToolResult(f"{c.name} {label} 캡처 시작했어 ({where}). 끝나면 '캡처 끝'이라고 말해 줘.")
 
 
 @tool(
@@ -204,7 +204,7 @@ def start_lecture_capture(course: str, week: int | None = None) -> ToolResult:
 def stop_lecture_capture() -> ToolResult:
     global _active
     if _active is None:
-        return ToolResult("지금 캡처하고 있는 건 없어요.")
+        return ToolResult("지금 캡처하고 있는 거 없어.")
     cap, _active = _active, None
     return cap.finish()
 

@@ -21,7 +21,7 @@ def lines() -> list[str]:
         out.append(k.status())
     if lecture_capture._active is not None:
         cap = lecture_capture._active
-        out.append(f"화면 캡처 중: 장면 {len(cap.frames)}장 모음 ('캡처 끝'이라고 하면 PDF로 만들어요)")
+        out.append(f"화면 캡처 중: 장면 {len(cap.frames)}장 모음 ('캡처 끝'이라고 하면 PDF로 만들어 줄게)")
     return out
 
 
@@ -55,6 +55,6 @@ def karen_status() -> ToolResult:
     now = lines()
     if not now:
         last = _last_done()
-        return ToolResult("지금은 뒤에서 하고 있는 일이 없어요." + (f"\n{last}" if last else ""))
-    head = f"지금 {len(now)}가지 하고 있어요." if len(now) > 1 else "지금 하고 있는 일이에요."
+        return ToolResult("지금은 뒤에서 하는 일 없어." + (f"\n{last}" if last else ""))
+    head = f"지금 {len(now)}가지 하고 있어." if len(now) > 1 else "지금 하고 있는 일이야."
     return ToolResult("\n".join([head, *now]))

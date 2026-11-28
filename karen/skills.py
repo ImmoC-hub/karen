@@ -88,12 +88,12 @@ def match_trigger(text: str) -> Skill | None:
 def validate_steps(steps: list[Call]) -> list[str]:
     errs: list[str] = []
     if not steps:
-        errs.append("단계가 하나도 없어요.")
+        errs.append("단계가 하나도 없어.")
     for i, st in enumerate(steps, 1):
         if st.name in RESERVED:
-            errs.append(f"{i}단계: '{st.name}'은 스킬 안에서 쓸 수 없어요.")
+            errs.append(f"{i}단계: '{st.name}'은 스킬 안에서 못 써.")
         elif not registry.has(st.name):
-            errs.append(f"{i}단계: '{st.name}'이라는 도구가 없어요.")
+            errs.append(f"{i}단계: '{st.name}'이라는 도구는 없어.")
         else:
             allowed = set(registry.get(st.name).parameters)
             bad = set(st.args) - allowed

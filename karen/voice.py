@@ -303,7 +303,7 @@ class VoiceInput:
                 return calls
             if text:
                 io.emit("state", "thinking")  # 글자 입력은 받아쓰기를 안 거쳐서 여기서 알림
-            print(f"👂 들은 말: {text!r}" if text else "👂 아무 말도 못 들었어요.", flush=True)
+            print(f"👂 들은 말: {text!r}" if text else "👂 아무 말도 못 들었어.", flush=True)
             if text:
                 io.emit("heard", text)
                 if hello:

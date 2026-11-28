@@ -269,7 +269,7 @@ def make_hotkey_listener(cfg: Config):
         winsound.Beep(660, 80)
         winsound.Beep(660, 80)
         text = tr.transcribe(audio)
-        print(f"👂 들은 말: {text!r}" if text else "👂 아무 말도 못 들었어요.", flush=True)
+        print(f"👂 들은 말: {text!r}" if text else "👂 아무 말도 못 들었어.", flush=True)
         return text
 
     return listen
@@ -284,7 +284,7 @@ def make_voice_listener(cfg: Config):
         if typed:
             return typed
         text = tr.transcribe(record_until_enter())
-        print(f"👂 들은 말: {text!r}" if text else "👂 아무 말도 못 들었어요.")
+        print(f"👂 들은 말: {text!r}" if text else "👂 아무 말도 못 들었어.")
         return text
 
     return listen

@@ -91,7 +91,7 @@ class Watcher:
                 page = ctx.pages[0] if ctx.pages else ctx.new_page()
                 self.attach(ctx, page)
                 if not ensure_login(page):
-                    self.log.append("사이버캠퍼스 로그인 실패. `python -m karen.lms setpw`로 계정을 확인해 주세요.")
+                    self.log.append("사이버캠퍼스 로그인 실패. `python -m karen.lms setpw`로 계정 확인해 줘.")
                     return
                 # 과목별로 볼 영상을 먼저 모아 전체 개수를 정한다
                 plan: list[tuple[Course, Video]] = []
@@ -101,7 +101,7 @@ class Watcher:
                         return
                     self.course = c
                     if not _open_course(page, c):
-                        self.log.append(f"강의실에서 '{c.name}'을 찾지 못했어요.")
+                        self.log.append(f"강의실에서 '{c.name}'을 못 찾았어.")
                         continue
                     todo, skipped = list_videos(page, self.week)
                     plan += [(c, v) for v in todo]
@@ -112,7 +112,7 @@ class Watcher:
                         f"기간 밖이라 건너뜀 {len(skipped_all)}개: " + ", ".join(skipped_all[:3]) + (" …" if len(skipped_all) > 3 else "")
                     )
                 if not plan:
-                    self.log.append("지금 볼 수 있는 미완료 영상이 없어요.")
+                    self.log.append("지금 볼 수 있는 미완료 영상이 없어.")
                     return
                 for c, v in plan:
                     if self._stop.is_set():
@@ -160,14 +160,14 @@ class Watcher:
         """끝났을 때 알릴 말. 음성은 첫 줄만 읽으므로 핵심을 첫 줄에."""
         name = self.label
         if self.total == 0:
-            why = self.log[-1] if self.log else "볼 영상이 없어요."
-            return f"{name} 강의 시청을 못 했어요. {why}"
+            why = self.log[-1] if self.log else "볼 영상이 없어."
+            return f"{name} 강의 시청을 못 했어. {why}"
         fails = [x for x in self.log if x.startswith("실패:")]
         still = [x for x in self.log if x.startswith("사캠에 아직 미완료")]
         if self.done == self.total and not still:
-            head = f"{name} 강의 {self.total}개 다 봤어요."
+            head = f"{name} 강의 {self.total}개 다 봤어."
         else:
-            head = f"{name} 강의 시청 끝. {self.total}개 중 {self.done}개 완료, 확인이 필요해요."  # '1/2'는 음성이 경로로 보고 건너뜀
+            head = f"{name} 강의 시청 끝. {self.total}개 중 {self.done}개 완료, 확인 좀 해 봐."  # '1/2'는 음성이 경로로 보고 건너뜀
         return "\n".join([head, *fails, *still])
 
     def _collector(self, v: Video):

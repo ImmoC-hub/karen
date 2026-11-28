@@ -46,7 +46,7 @@ def database_id(cfg=None) -> str:
 def _call(method: str, path: str, body: dict | None = None, token: str | None = None) -> dict:
     token = token or get_token()
     if not token:
-        raise NotionError("노션 토큰이 저장돼 있지 않아요 (`python -m karen.lms notion`)")
+        raise NotionError("노션 토큰이 저장 안 돼 있어 (`python -m karen.lms notion`)")
     req = urllib.request.Request(
         API + path,
         data=json.dumps(body).encode("utf-8") if body is not None else None,
@@ -62,10 +62,10 @@ def _call(method: str, path: str, body: dict | None = None, token: str | None = 
         except Exception:
             msg = ""
         if e.code == 404:
-            msg = "DB를 못 찾았어요. 노션 DB의 '연결'에 Karen 통합을 추가했는지 확인해 주세요. " + msg
+            msg = "DB를 못 찾았어. 노션 DB의 '연결'에 Karen 통합 추가했는지 확인해 봐. " + msg
         raise NotionError(f"노션 API {e.code}: {msg}") from e
     except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise NotionError(f"노션에 연결하지 못했어요 (네트워크): {e}") from e
+        raise NotionError(f"노션에 연결을 못 했어 (네트워크): {e}") from e
 
 
 def check(token: str | None = None, cfg=None) -> str:

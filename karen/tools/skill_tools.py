@@ -29,7 +29,7 @@ def _run_skill_hook(s: dict[str, Any]) -> dict[str, Any]:
 )
 def run_skill(name: str) -> ToolResult:
     # main.run_calls 가 run_skill 을 단계들로 펼쳐서 실행하므로 여기까지 오면 직접 호출된 경우뿐
-    return ToolResult("run_skill은 main에서 펼쳐서 실행돼요.")
+    return ToolResult("run_skill은 main에서 펼쳐서 실행돼.")
 
 
 def _save_skill_hook(s: dict[str, Any]) -> dict[str, Any]:
@@ -76,20 +76,20 @@ def save_skill(
     sk = skills.Skill(name=name.strip(), description=description.strip(), triggers=list(triggers or [name]), steps=calls)
     errs = skills.validate_steps(calls)
     if errs:
-        return ToolResult("스킬을 저장할 수 없어요:\n  " + "\n  ".join(errs), ok=False)
+        return ToolResult("스킬을 저장 못 해:\n  " + "\n  ".join(errs), ok=False)
     exists = skills.find(sk.name) is not None
     preview = skills.describe(sk)
     if dry_run:
-        return ToolResult(("(같은 이름의 스킬을 덮어써요)\n" if exists else "") + preview, changed=True)
+        return ToolResult(("(같은 이름 스킬은 덮어쓸게)\n" if exists else "") + preview, changed=True)
     path = skills.save(sk)
-    return ToolResult(f"기억해 둘게요! →{path.name}\n{preview}", changed=True)
+    return ToolResult(f"알았어, 기억해 둘게! →{path.name}\n{preview}", changed=True)
 
 
 @tool(name="list_skills", description="저장된 스킬 목록을 보여준다. '스킬 뭐 있어?', '내 스킬 목록'.")
 def list_skills() -> ToolResult:
     all_ = skills.load_all()
     if not all_:
-        return ToolResult("저장된 스킬이 없어요. '앞으로 ~라고 하면 ~해줘'라고 말하면 만들 수 있어요.")
+        return ToolResult("저장된 스킬 없어. '앞으로 ~라고 하면 ~해줘'라고 말하면 만들어 줄게.")
     return ToolResult("\n".join(skills.describe(s) for s in all_))
 
 
@@ -104,10 +104,10 @@ def delete_skill(name: str, dry_run: bool = False) -> ToolResult:
     s = skills.find(name)
     if s is None or s.path is None:
         names = ", ".join(k.name for k in skills.load_all()) or "없음"
-        return ToolResult(f"'{name}' 스킬은 아직 없어요. 저장된 스킬은 {names}예요.", ok=False)
+        return ToolResult(f"'{name}' 스킬은 아직 없는데? 저장된 스킬은 {names}야.", ok=False)
     if dry_run:
         return ToolResult("삭제할 스킬:\n" + skills.describe(s), changed=True)
     trash = skills.SKILLS_DIR / "_deleted"  # 완전 삭제 대신 휴지통 폴더로 이동
     trash.mkdir(parents=True, exist_ok=True)
     shutil.move(str(s.path), str(trash / f"{int(time.time())}_{s.path.name}"))
-    return ToolResult(f"'{s.name}' 스킬을 지웠어요. (skills/_deleted 에 보관)", changed=True)
+    return ToolResult(f"'{s.name}' 스킬 지웠어. (skills/_deleted 에 보관)", changed=True)

@@ -80,7 +80,7 @@ def _open_item(page, item: Item, timeout: float = 10.0):
                 except Exception:
                     pass
         page.wait_for_timeout(300)
-    raise TimeoutError(f"'{item.title}' 자료 화면이 열리지 않았어요")
+    raise TimeoutError(f"'{item.title}' 자료 화면이 안 열렸어")
 
 
 def _close_item(page) -> None:
@@ -159,8 +159,8 @@ def _run(cfg: Config, courses: list[Course], week: int | None, all_weeks: bool, 
             _progress("사이버캠퍼스 로그인 확인 중")
             if not ensure_login(page):
                 return ToolResult(
-                    "사이버캠퍼스 로그인에 실패했어요. 계정을 저장하지 않았거나 비밀번호가 바뀌었으면 "
-                    "터미널에서 `python -m karen.lms setpw`, 아니면 `python -m karen.lms login` 후 다시 시켜주세요.",
+                    "사이버캠퍼스 로그인에 실패했어. 계정을 저장 안 했거나 비밀번호 바꿨으면 "
+                    "터미널에서 `python -m karen.lms setpw`, 아니면 `python -m karen.lms login` 하고 다시 시켜 줘.",
                     ok=False,
                 )
             for n, course in enumerate(courses, 1):  # 과목을 안 말했으면 전부 한 브라우저로 훑는다
@@ -185,14 +185,14 @@ def _format(cfg: Config, results: list[CourseRes], dry_run: bool, multi: bool) -
     skipped = [x for r in results for x in r.skipped]
     if not multi:  # 한 과목: 예전과 같은 모양
         if not results:
-            return ToolResult("새로 올라온 자료는 없어요.")
+            return ToolResult("새로 올라온 자료는 없어.")
         r = results[0]
         if r.note:
             return ToolResult(f"{r.course.name}: {r.note}", ok="오류" not in r.note and "찾지 못" not in r.note)
-        lines = [f"{r.course.name} 자료 {total}개를 {'받을게요' if dry_run else '받아 왔어요'}:"] if total else [f"{r.course.name}에는 새로 올라온 자료가 없어요."]
+        lines = [f"{r.course.name} 자료 {total}개를 {'받을게' if dry_run else '받아 왔어'}:"] if total else [f"{r.course.name}에는 새로 올라온 자료가 없어."]
     else:  # 음성은 첫 줄만 읽으므로 첫 줄에 요약
         n = sum(1 for r in results if r.planned)
-        lines = [f"{n}과목에서 자료 {total}개를 {'받을게요' if dry_run else '받아 왔어요'}:"] if total else ["새로 올라온 자료는 없어요."]
+        lines = [f"{n}과목에서 자료 {total}개를 {'받을게' if dry_run else '받아 왔어'}:"] if total else ["새로 올라온 자료는 없어."]
     for r in results:
         head = f"{r.course.name} " if multi else ""
         for item, name, dest in r.planned:
@@ -205,7 +205,7 @@ def _format(cfg: Config, results: list[CourseRes], dry_run: bool, multi: bool) -
         lines += [f"{r.course.name}: {r.note}" for r in results if r.note]
     lines += [f"{r.course.name + ': ' if multi else ''}{n}" for r in results for n in r.notes]
     if skipped:
-        lines.append(f"(이미 받아 둔 파일 {len(skipped)}개는 건너뛰었어요: {', '.join(skipped[:5])}{' …' if len(skipped) > 5 else ''})")
+        lines.append(f"(이미 받아 둔 파일 {len(skipped)}개는 건너뛰었어: {', '.join(skipped[:5])}{' …' if len(skipped) > 5 else ''})")
     return ToolResult("\n".join(lines), changed=bool(total), ok=not any(r.note and "오류" in r.note for r in results))
 
 
@@ -224,7 +224,7 @@ def _run_course(
     have = LocalFiles(course_dir)
     res = CourseRes(course)
     if not _open_course(page, course):
-        res.note = "사이버캠퍼스 강의실에서 과목을 찾지 못했어요."
+        res.note = "사이버캠퍼스 강의실에서 과목을 못 찾았어."
         return res
     wanted: dict[str, set[str]] | None = None
     use_cache, latest = False, 0
@@ -236,13 +236,13 @@ def _run_course(
     else:
         items = _list_items(page)
         if not items:
-            res.note = "강의수강에 [자료] 항목이 없어요."
+            res.note = "강의수강에 [자료] 항목이 없어."
             return res
         latest = max(i.week for i in items)
         if week is not None:
             items = [i for i in items if i.week == week]
             if not items:
-                res.note = f"{week}주차에는 [자료]가 없어요."
+                res.note = f"{week}주차에는 [자료]가 없어."
                 return res
         elif not all_weeks:
             items = [i for i in items if i.week == latest]
@@ -281,7 +281,7 @@ def _run_course(
                 res.skipped.append(name)
                 continue
             if state == "ambiguous":
-                res.notes.append(f"'{name}'이(가) 사캠에서 바뀐 것 같은데 같은 이름 파일이 여러 곳에 있어서 갱신하지 않았어요.")
+                res.notes.append(f"'{name}'이(가) 사캠에서 바뀐 것 같은데 같은 이름 파일이 여러 군데 있어서 안 바꿨어.")
                 continue
             if wanted is not None and name not in wanted.get(item.row_id, ()):
                 continue  # 미리보기 뒤에 새로 올라온(바뀐) 파일은 확인받지 않았으니 받지 않음
@@ -325,17 +325,17 @@ def lms_download(course: str | None = None, week: int | None = None, all_weeks: 
     from .lecture_watch import is_watching  # 순환 import 피하려고 여기서
 
     if is_watching():
-        return ToolResult("강의를 틀어 두는 동안은 같은 크롬 프로필을 써서 자료를 받을 수 없어요. 시청이 끝난 뒤 다시 시켜주세요.", ok=False)
+        return ToolResult("강의를 틀어 두는 동안은 같은 크롬 프로필을 써서 자료를 못 받아. 시청 끝나면 다시 시켜 줘.", ok=False)
     cfg = load_config()
     if course and course.strip():
         c = resolve_course_smart(cfg, course)
         if c is None:
             names = ", ".join(x.name for x in cfg.courses)
-            return ToolResult(f"'{course}'는 제가 모르는 과목이에요. 등록된 과목은 {names}예요.", ok=False)
+            return ToolResult(f"'{course}'는 내가 모르는 과목인데? 등록된 과목은 {names}야.", ok=False)
         courses = [c]
     else:
         courses = list(cfg.courses)
     try:
         return _run(cfg, courses, week, all_weeks, dry_run)
     except Exception as e:
-        return ToolResult(f"앗, 사이버캠퍼스에서 작업하다 문제가 생겼어요. ({type(e).__name__}: {e})", ok=False)
+        return ToolResult(f"앗, 사이버캠퍼스에서 작업하다 문제가 생겼어. ({type(e).__name__}: {e})", ok=False)
