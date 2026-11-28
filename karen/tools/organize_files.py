@@ -53,12 +53,50 @@ def resolve_course_smart(cfg: Config, text: str) -> Course | None:
     return next((x for x in cfg.courses if x.name == name), None)
 
 
-def _subdir(cfg: Config, course: Course, filename: str) -> str:
-    low = Path(filename).stem.lower()  # 확장자 제외 (hw가 .hwp에 걸리는 것 방지)
-    for sub, kws in cfg.subdir_keywords.items():
-        if any(k.lower() in low for k in kws):
+def _subdir(cfg: Config, course: Course, filename: str, hint: str = "", default: str | None = None) -> str:
+    """과목 폴더 아래 첫 단계 하위폴더(Theory/Practice/Homework/"" 등).
+    1) 과목별 정규식 규칙(파일명) 2) 전역 키워드(파일명, 그다음 hint=사캠 항목 제목) 3) default 4) 과목 기본값."""
+    stem = Path(filename).stem  # 확장자 제외 (hw가 .hwp에 걸리는 것 방지)
+    for sub, pats in course.subdir_rules:
+        if any(re.search(p, stem, re.I) for p in pats):
             return sub
+    for text in (stem, hint):
+        low = text.lower()
+        for sub, kws in cfg.subdir_keywords.items():
+            if low and any(k.lower() in low for k in kws):
+                return sub
+    if default is not None:
+        return default
     return cfg.default_subdir if course.default_subdir is None else course.default_subdir
+
+
+_SKIP_DIRS = {"claude outputs", "백업", "제출", "backup"}
+
+
+def _week_of(text: str) -> int | None:
+    m = re.search(r"(\d{1,2})\s*주차", text) or re.search(r"(\d{1,2})\s*week", text, re.I)
+    return int(m.group(1)) if m else None
+
+
+def dest_dir(cfg: Config, course: Course, filename: str, hint: str = "", week: int | None = None,
+             default: str | None = None) -> Path:
+    """파일을 넣을 폴더. _subdir로 고른 폴더 안에 이름이 파일명/항목 제목에 들어 있는 하위폴더(예: Practice/ShellLab)가
+    있으면 그 안으로, 거기에 다시 'N주차' 폴더가 있으면 그 안으로 들어간다. 없는 폴더는 새로 만들지 않는다."""
+    d = cfg.semester_dir / course.folder
+    sub = _subdir(cfg, course, filename, hint, default)
+    if sub:
+        d = d / sub
+    key = _norm(f"{Path(filename).stem} {hint}").lower()
+    if d.is_dir():
+        kids = [k for k in d.iterdir() if k.is_dir() and k.name.lower() not in _SKIP_DIRS
+                and len(_norm(k.name)) >= 3 and not re.fullmatch(r"\d+주차", k.name)]
+        hit = max((k for k in kids if _norm(k.name).lower() in key), key=lambda k: len(k.name), default=None)
+        if hit is not None:
+            d = hit
+        w = week if week is not None else _week_of(f"{Path(filename).stem} {hint}")
+        if w is not None and (d / f"{w}주차").is_dir():
+            d = d / f"{w}주차"
+    return d
 
 
 def _unique(dst: Path) -> Path:
@@ -92,11 +130,7 @@ def _plan(cfg: Config, target: Course | None) -> tuple[list[tuple[Path, Path]], 
         if target is not None and course is not target:
             left.append(f)  # 다른 과목 파일은 건드리지 않음
             continue
-        dst_dir = cfg.semester_dir / course.folder
-        sub = _subdir(cfg, course, f.name)
-        if sub:
-            dst_dir = dst_dir / sub
-        moves.append((f, _unique(dst_dir / f.name)))
+        moves.append((f, _unique(dest_dir(cfg, course, f.name) / f.name)))
     return moves, left
 
 

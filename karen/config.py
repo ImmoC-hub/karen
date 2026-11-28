@@ -18,6 +18,8 @@ class Course:
     aliases: tuple[str, ...]
     default_subdir: str | None = None  # None이면 전역 기본값 사용
     short: str | None = None  # 노션 제목 등에 쓰는 줄임말 (없으면 가장 짧은 한글 별칭)
+    # 과목별 하위폴더 규칙: ((하위폴더, (정규식, ...)), ...). 파일명(확장자 제외)에 맞으면 전역 키워드보다 먼저 적용
+    subdir_rules: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -88,6 +90,7 @@ def load_config(path: Path | None = None) -> Config:
                 aliases=tuple(c.get("aliases", [])),
                 default_subdir=c.get("default_subdir"),
                 short=c.get("short"),
+                subdir_rules=tuple((k, tuple(v)) for k, v in (c.get("subdir_rules") or {}).items()),
             )
             for c in raw["courses"]
         ),

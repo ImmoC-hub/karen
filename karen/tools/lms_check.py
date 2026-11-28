@@ -1,7 +1,8 @@
 """사캠 확인: 수강 중인 모든 과목을 한 번에 훑는다 (백그라운드 스레드, 규칙 기반 Playwright).
 
 과목마다
-- 자료실 + 과제란의 첨부파일 중 아직 과목 폴더에 없는 것을 내려받는다 (과제 첨부는 과목폴더/Homework).
+- 자료실 + 과제란의 첨부파일 중 아직 과목 폴더에 없는 것을 내려받는다. 이름이 같아도 크기가 다르면 그 자리에서
+  갱신한다(이전 파일은 '이름 (이전 날짜)'로 남김). 넣을 곳은 organize_files.dest_dir 규칙(실습 하위폴더·주차 폴더 포함).
   목록은 사캠 화면이 부르는 API 응답(JSON)을 엿들어 읽고, 파일은 그 경로(/file/...)를 로그인 세션으로 직접 받는다.
 - 새 과제(아직 마감 전, 처음 보는 것)는 노션 '할 일 목록' DB에 올린다.
 - 새 공지는 요약해서, 새 영상은 제목만 보고한다. 자세한 내용(링크 포함)은 HTML 보고서로 남긴다.
@@ -24,7 +25,8 @@ from pathlib import Path
 from ..config import ROOT, Config, Course, load_config
 from ..lms.browser import BASE, ensure_login, open_context
 from ..registry import ToolResult, tool
-from .organize_files import _subdir
+from .local_files import LocalFiles, backup
+from .organize_files import dest_dir
 
 SEEN = ROOT / "data" / "lms_seen.json"
 REPORTS = ROOT / "data" / "reports"
@@ -58,6 +60,7 @@ class Found:
     """한 과목에서 찾은 것들."""
     course: Course
     downloaded: list[tuple[str, Path]] = field(default_factory=list)  # (어디서, 저장경로)
+    updated: set[Path] = field(default_factory=set)  # downloaded 중 크기가 달라 갱신한 것
     tasks: list[dict] = field(default_factory=list)  # 새 과제 (노션 결과 포함)
     notices: list[dict] = field(default_factory=list)  # 새 공지 (요약 포함)
     videos: list[dict] = field(default_factory=list)  # 새 영상
@@ -177,15 +180,17 @@ class Checker:
             f.errors.append("사캠 강의실에서 과목을 찾지 못했어요.")
             return
         cdir = self.cfg.semester_dir / c.folder
-        have = {p.name for p in cdir.rglob("*") if p.is_file()} if cdir.exists() else set()
+        have = LocalFiles(cdir)
 
         ctx = dict(cdir=cdir, have=have, seen=seen, first_run=first_run, now=datetime.now())
+        self._pending: list[tuple[dict, str, dict]] = []  # (첨부, 어디서, dest_dir 인자) — 자료실·과제를 다 모은 뒤 받는다
         self._section(f, "영상 목록", lambda: self._videos(page, c, f, **ctx))
         self._section(f, "자료실", lambda: self._archive(page, c, f, **ctx))
         self._section(f, "과제", lambda: self._tasks(page, c, f, **ctx))
+        self._section(f, "자료 받기", lambda: self._fetch_all(page, c, f, have))
         self._section(f, "공지", lambda: self._notices(page, c, f, **ctx))
 
-    def _videos(self, page, c: Course, f: Found, cdir: Path, have: set, seen: dict, first_run: bool, now: datetime) -> None:
+    def _videos(self, page, c: Course, f: Found, cdir: Path, have: LocalFiles, seen: dict, first_run: bool, now: datetime) -> None:
         from .lecture_watch.videos import list_videos
 
         # 1) 영상: 강의수강 화면(지금 열려 있음)
@@ -207,38 +212,33 @@ class Checker:
                 f.videos.append({"week": r["week"], "title": r["title"], "done": r["state"] == "F",
                                  "no_attend": "출석 미반영" in r["text"]})
 
-    def _archive(self, page, c: Course, f: Found, cdir: Path, have: set, seen: dict, first_run: bool, now: datetime) -> None:
+    def _archive(self, page, c: Course, f: Found, cdir: Path, have: LocalFiles, seen: dict, first_run: bool, now: datetime) -> None:
         # 2) 자료실 (여러 쪽)
         self.now_doing = f"{c.name} 자료실"
         is_list = lambda u: u.endswith("/api/v1/archive/list")  # noqa: E731
         items = _grab(page, is_list, _menu(page, "/std/archive")).get("list") or []
         for _ in range(30):
             for it in items:
+                title = it.get("boarditem_title", "")
+                week = it.get("week_no")
                 for a in it.get("attach_file_list") or []:
-                    name, path = a.get("file_name"), a.get("save_name")
-                    if not name or not path or name in have:
-                        continue
-                    sub = _subdir(self.cfg, c, name)
-                    dest = (cdir / sub / name) if sub else (cdir / name)
-                    if self._download(page, path, dest, f, f"자료실 · {it.get('boarditem_title', '')}"):
-                        have.add(name)
+                    self._pending.append((a, f"자료실 · {title}", dict(
+                        hint=title, week=int(week) if str(week or "").isdigit() and int(week) > 0 else None)))
             page.wait_for_timeout(300)
             nxt = self._next_page(page)
             if nxt is None:
                 break
             items = _grab(page, is_list, nxt).get("list") or []
 
-    def _tasks(self, page, c: Course, f: Found, cdir: Path, have: set, seen: dict, first_run: bool, now: datetime) -> None:
+    def _tasks(self, page, c: Course, f: Found, cdir: Path, have: LocalFiles, seen: dict, first_run: bool, now: datetime) -> None:
         # 3) 과제 (첨부 + 새 과제)
         self.now_doing = f"{c.name} 과제"
         tasks = _grab(page, lambda u: u.endswith("/api/v1/task/stdList"), _menu(page, "/std/task")).get("list") or []
         for t in tasks:
             for a in t.get("attach_file_list") or []:  # 교수님이 올린 첨부만 (내가 낸 파일은 apply_file_list)
-                name, path = a.get("file_name"), a.get("save_name")
-                if not name or not path or name in have:
-                    continue
-                if self._download(page, path, cdir / "Homework" / name, f, f"과제 · {t.get('report_nm', '')}"):
-                    have.add(name)
+                # 규칙(과목 규칙·키워드·실습 하위폴더)에 안 걸리면 Homework
+                self._pending.append((a, f"과제 · {t.get('report_nm', '')}",
+                                      dict(hint=t.get("report_nm", ""), default="Homework")))
             key = f"{c.name}|{t.get('report_no')}"
             if key in seen["tasks"]:
                 continue
@@ -254,7 +254,7 @@ class Checker:
             if info.get("ok"):
                 seen["tasks"].append(key)
 
-    def _notices(self, page, c: Course, f: Found, cdir: Path, have: set, seen: dict, first_run: bool, now: datetime) -> None:
+    def _notices(self, page, c: Course, f: Found, cdir: Path, have: LocalFiles, seen: dict, first_run: bool, now: datetime) -> None:
         # 4) 공지 (첫 쪽 = 최근 것들)
         self.now_doing = f"{c.name} 공지"
         notices = _grab(page, lambda u: u.endswith("/api/v1/board/notice/list"), _menu(page, "/std/notice")).get("list") or []
@@ -308,6 +308,45 @@ class Checker:
         if more.count() and page.locator("#listPage a[data-page]").count() >= 5:  # 다음 묶음(6쪽~)
             return lambda: more.first.click(timeout=10_000)
         return None
+
+    def _fetch_all(self, page, c: Course, f: Found, have: LocalFiles) -> None:
+        self.now_doing = f"{c.name} 자료 받기"
+        sizes: dict[str, set[int]] = {}  # 같은 이름 첨부가 여러 개(과제마다 같은 양식)일 수 있어 크기를 모아 둔다
+        for a, _, _ in self._pending:
+            sz = a.get("file_size")
+            if a.get("file_name") and (isinstance(sz, int) or str(sz or "").isdigit()):
+                sizes.setdefault(a["file_name"], set()).add(int(sz))
+        done: set[str] = set()
+        for a, where, kw in self._pending:
+            name = a.get("file_name")
+            if name and name not in done:  # 같은 이름은 한 번만 (두 번 받으면 서로 덮어씀)
+                done.add(name)
+                self._fetch(page, c, f, have, a, where, sizes.get(name, set()), **kw)
+
+    def _fetch(self, page, c: Course, f: Found, have: LocalFiles, a: dict, where: str, sizes: set[int],
+               hint: str = "", week: int | None = None, default: str | None = None) -> None:
+        """첨부 하나: 없으면 규칙대로 넣을 곳에 받고, 이름이 같은데 크기가 다르면 그 자리에서 갱신."""
+        name, path = a.get("file_name"), a.get("save_name")
+        if not name or not path:
+            return
+        state, old = have.check(name, sizes)
+        if state == "same":
+            return
+        if state == "ambiguous":
+            msg = f"'{name}'이(가) 사캠에서 바뀐 것 같은데 같은 이름 파일이 여러 곳에 있어서 갱신하지 않았어요."
+            if msg not in f.errors:
+                f.errors.append(msg)
+            return
+        if state == "changed":
+            bak = backup(old)
+            if self._download(page, path, old, f, f"갱신 · {where}"):
+                f.updated.add(old)
+            else:
+                bak.rename(old)  # 받기 실패 → 이전 파일 되돌림
+            return
+        dest = dest_dir(self.cfg, c, name, hint=hint, week=week, default=default) / name
+        if self._download(page, path, dest, f, where):
+            have.add(dest)
 
     def _download(self, page, path: str, dest: Path, f: Found, where: str) -> bool:
         url = f"{BASE}/file{path}"
@@ -377,7 +416,8 @@ class Checker:
         uw = sum(r.unwatched for r in R)
         parts = []
         if nd:
-            parts.append(f"자료 {nd}개 받음")
+            nu = sum(len(r.updated) for r in R)
+            parts.append(f"자료 {nd}개 받음" + (f"(갱신 {nu}개)" if nu else ""))
         if nt:
             parts.append(f"새 과제 {nt}개")
         if nn:
@@ -399,7 +439,7 @@ class Checker:
                 lines.append(f"• [영상] {r.course.name} {v['week']}주차 {v['title']}")
         for r in R:
             for where, p in r.downloaded:
-                lines.append(f"• [자료] {r.course.name} {p.name}")
+                lines.append(f"• [자료{' 갱신' if p in r.updated else ''}] {r.course.name} {p.name}")
         for r in R:
             for e in r.errors:
                 lines.append(f"• [실패] {r.course.name}: {e}")

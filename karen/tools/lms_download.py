@@ -1,7 +1,8 @@
 """사이버캠퍼스(dcs-learning.cnu.ac.kr) '강의수강'의 주차별 [자료] 첨부파일을 과목 폴더로 내려받는다.
 
 규칙 기반 브라우저 자동화(Playwright). 로그인은 `python -m karen.lms login`으로 미리 해둔 세션을 쓴다.
-이미 과목 폴더 어딘가에 같은 이름의 파일이 있으면 건너뛴다.
+이미 과목 폴더 어딘가에 같은 이름·같은 크기의 파일이 있으면 건너뛴다. 이름이 같고 크기가 다르면 그 자리에서 갱신한다
+(이전 파일은 '이름 (이전 날짜)'로 남김). 새 파일을 넣을 곳은 organize_files.dest_dir 규칙.
 """
 from __future__ import annotations
 
@@ -14,7 +15,8 @@ from pathlib import Path
 from ..config import ROOT, Config, Course, load_config
 from ..lms.browser import BASE, ensure_login, open_context
 from ..registry import ToolResult, tool
-from .organize_files import _subdir, resolve_course, resolve_course_smart
+from .local_files import LocalFiles, backup
+from .organize_files import dest_dir, resolve_course, resolve_course_smart
 
 
 @dataclass
@@ -93,29 +95,34 @@ def _close_item(page) -> None:
         pass  # 못 닫았으면 다음 항목에서 예전처럼 강의실을 다시 열어 복구
 
 
-def _existing_names(folder: Path) -> set[str]:
-    return {p.name for p in folder.rglob("*") if p.is_file()} if folder.exists() else set()
-
-
-# 항목별 첨부파일 이름 캐시. 지난 주차 자료는 거의 안 바뀌므로, 이미 다 받은 항목은 다시 열지 않는다.
+# 항목별 첨부파일 {이름: 크기} 캐시. 지난 주차 자료는 거의 안 바뀌므로, 이미 다 받은 항목은 다시 열지 않는다.
 ITEMS_CACHE = ROOT / "data" / "lms_items.json"
 FRESH_WEEKS = 2  # 최근 이만큼의 주차는 캐시가 있어도 항상 다시 연다(교수님이 파일을 더 올릴 수 있음)
 PLAN_TTL = 600  # 미리보기 결과를 실제 실행에 재사용하는 시간(초)
 _plans: dict[tuple, tuple[float, dict[str, list[tuple[Item, str, Path]]]]] = {}
 
 
-def _load_cache() -> dict[str, list[str]]:
+def _load_cache() -> dict[str, dict[str, int | None]]:
     try:
         return json.loads(ITEMS_CACHE.read_text(encoding="utf-8"))
     except Exception:
         return {}
 
 
-def _save_cache(cache: dict[str, list[str]]) -> None:
+def _save_cache(cache: dict[str, dict[str, int | None]]) -> None:
     try:
         ITEMS_CACHE.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
     except OSError:
         pass
+
+
+def _remote_size(page, file_path: str) -> int | None:
+    try:
+        r = page.request.head(f"{BASE}/file{file_path}", timeout=15_000)
+        n = r.headers.get("content-length")
+        return int(n) if r.ok and n and n.isdigit() else None
+    except Exception:
+        return None
 
 
 def _progress(text: str) -> None:
@@ -129,7 +136,9 @@ def _progress(text: str) -> None:
 class CourseRes:
     course: Course
     planned: list[tuple[Item, str, Path]] = field(default_factory=list)  # (항목, 파일명, 저장경로)
+    updated: set[str] = field(default_factory=set)  # planned 중 크기가 달라 갱신하는 파일명
     skipped: list[str] = field(default_factory=list)  # 이미 있는 파일
+    notes: list[str] = field(default_factory=list)  # 갱신 못 한 것 등
     note: str | None = None  # 과목을 못 찾음 등
 
 
@@ -167,7 +176,7 @@ def _run(cfg: Config, courses: list[Course], week: int | None, all_weeks: bool, 
         _save_cache(cache)
         _progress("")
     if dry_run:
-        _plans[key] = (time.time(), {r.course.name: r.planned for r in results})
+        _plans[key] = (time.time(), {r.course.name: r.planned for r in results if r.planned})
     return _format(cfg, results, dry_run, multi)
 
 
@@ -187,12 +196,14 @@ def _format(cfg: Config, results: list[CourseRes], dry_run: bool, multi: bool) -
     for r in results:
         head = f"{r.course.name} " if multi else ""
         for item, name, dest in r.planned:
-            lines.append(f"  [{head}{item.week}주차 {item.title}] {name}  ->  {dest.parent.relative_to(cfg.lectures_root)}")
+            tag = " (크기가 달라 갱신, 이전 파일은 백업)" if name in r.updated else ""
+            lines.append(f"  [{head}{item.week}주차 {item.title}] {name}  ->  {dest.parent.relative_to(cfg.lectures_root)}{tag}")
     if multi:
         empty = [r.course.name for r in results if not r.planned and not r.note]
         if empty:
             lines.append(f"새 자료 없음: {', '.join(empty)}")
         lines += [f"{r.course.name}: {r.note}" for r in results if r.note]
+    lines += [f"{r.course.name + ': ' if multi else ''}{n}" for r in results for n in r.notes]
     if skipped:
         lines.append(f"(이미 받아 둔 파일 {len(skipped)}개는 건너뛰었어요: {', '.join(skipped[:5])}{' …' if len(skipped) > 5 else ''})")
     return ToolResult("\n".join(lines), changed=bool(total), ok=not any(r.note and "오류" in r.note for r in results))
@@ -205,12 +216,12 @@ def _run_course(
     week: int | None,
     all_weeks: bool,
     dry_run: bool,
-    cache: dict[str, list[str]],
+    cache: dict[str, dict[str, int | None]],
     todo: list[tuple[Item, str, Path]] | None = None,
 ) -> CourseRes:
     """todo를 주면(미리보기에서 정해 둔 목록) 그 항목만 열어 그 파일만 받는다."""
     course_dir = cfg.semester_dir / course.folder
-    have = _existing_names(course_dir)
+    have = LocalFiles(course_dir)
     res = CourseRes(course)
     if not _open_course(page, course):
         res.note = "사이버캠퍼스 강의실에서 과목을 찾지 못했어요."
@@ -237,10 +248,17 @@ def _run_course(
             items = [i for i in items if i.week == latest]
         use_cache = all_weeks and week is None
 
+    def other_sizes(name: str, ck: str) -> set[int]:
+        """같은 과목 다른 항목에 같은 이름 첨부가 있으면 그 크기도 '사캠에 있는 버전'으로 친다(서로 덮어쓰기 방지)."""
+        return {v[name] for k, v in cache.items() if k != ck and k.startswith(f"{course.name}|")
+                and isinstance(v, dict) and isinstance(v.get(name), int)}
+
     for item in items:
         ck = f"{course.name}|{item.row_id}"
-        if use_cache and item.week <= latest - FRESH_WEEKS and ck in cache and all(n in have for n in cache[ck]):
-            res.skipped += cache[ck]  # 지난 주차이고 파일도 다 있음 → 열어 볼 필요 없음
+        old = cache.get(ck)
+        if use_cache and item.week <= latest - FRESH_WEEKS and isinstance(old, dict) and all(
+                have.check(n, sz)[0] == "same" for n, sz in old.items()):
+            res.skipped += list(old)  # 지난 주차이고 같은 파일이 다 있음 → 열어 볼 필요 없음
             continue
         try:
             fr = _open_item(page, item)
@@ -248,23 +266,42 @@ def _run_course(
             _open_course(page, course)  # 모달 등으로 막히면 페이지를 다시 열고 한 번 더
             fr = _open_item(page, item)
         links = fr.locator("a[data-act=downloadFile]")
+        # 링크 옆 '바로보기' 버튼에 서버 경로가 있음 → HEAD로 크기만 확인 (같은 이름 파일이 있을 때만)
+        paths = fr.eval_on_selector_all(
+            "#attachFileList li", "lis => lis.map(li => (li.querySelector('.btn_filedown')||{getAttribute:()=>null}).getAttribute('file_path'))")
         names = [links.nth(k).inner_text().strip() for k in range(links.count())]
-        cache[ck] = names
+        sizes: dict[str, int | None] = {}
         for k, name in enumerate(names):
-            if name in have:
+            sz = None
+            if name in have and k < len(paths) and paths[k]:
+                sz = _remote_size(page, paths[k])
+            sizes[name] = sz
+            state, old_path = have.check(name, ({sz} | other_sizes(name, ck)) if sz is not None else None)
+            if state == "same":
                 res.skipped.append(name)
                 continue
+            if state == "ambiguous":
+                res.notes.append(f"'{name}'이(가) 사캠에서 바뀐 것 같은데 같은 이름 파일이 여러 곳에 있어서 갱신하지 않았어요.")
+                continue
             if wanted is not None and name not in wanted.get(item.row_id, ()):
-                continue  # 미리보기 뒤에 새로 올라온 파일은 확인받지 않았으니 받지 않음
-            sub = _subdir(cfg, course, name)
-            dest = (course_dir / sub / name) if sub else (course_dir / name)
+                continue  # 미리보기 뒤에 새로 올라온(바뀐) 파일은 확인받지 않았으니 받지 않음
+            dest = old_path if state == "changed" else dest_dir(cfg, course, name, hint=item.title, week=item.week) / name
+            if state == "changed":
+                res.updated.add(name)
             if not dry_run:
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                with page.expect_download(timeout=120_000) as dl:
-                    links.nth(k).click()
-                dl.value.save_as(str(dest))
-                have.add(name)
+                bak = backup(dest) if state == "changed" else None
+                try:
+                    with page.expect_download(timeout=120_000) as dl:
+                        links.nth(k).click()
+                    dl.value.save_as(str(dest))
+                except Exception:
+                    if bak is not None and not dest.exists():
+                        bak.rename(dest)  # 받기 실패 → 이전 파일 되돌림
+                    raise
+                have.add(dest)
             res.planned.append((item, name, dest))
+        cache[ck] = sizes
         _close_item(page)
     return res
 
