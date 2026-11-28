@@ -92,11 +92,13 @@ def chat(router, text: str, fallback: str = "") -> None:
     io.say(reply)
 
 
-def loop(router, hint: str) -> None:
+def loop(router, hint: str = "") -> None:
     from . import greeting
 
     print(f"(라우터: {router.label})", flush=True)
-    io.say(f"{greeting.startup()} {hint}")
+    if hint:  # 사용법은 말하지 않고 터미널에만 (첫 인사는 그냥 인사로)
+        print(f"({hint})", flush=True)
+    io.say(greeting.startup())
     while True:
         try:
             text = io.listen()
@@ -184,8 +186,7 @@ def gui_main(cfg, args) -> None:
             voice = ctx["voice"] = VoiceInput(cfg, wake=not args.no_wake, inbox=inbox, on_toggle=toggle_off)
             io.listen = voice.listen
             router = make_router(cfg, args.backend)
-            call = "'캐런'이라고 부르거나 코파일럿 키 눌러" if voice.wake else "코파일럿 키 눌러"
-            loop(router, call)
+            loop(router)
         except Exception as e:
             traceback.print_exc()
             io.error(f"시작을 못 했어: {e}")

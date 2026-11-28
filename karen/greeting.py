@@ -111,7 +111,13 @@ def on_wake(full: bool = True) -> str:
 
 
 def startup() -> str:
+    """켜질 때 인사. 자기 이름이나 '준비됐어' 같은 말 없이 그냥 인사만."""
     s = slot(dt.datetime.now().hour)
-    hello = {"morning": "좋은 아침.", "noon": "왔어?", "afternoon": "왔어?",
-             "evening": "좋은 저녁.", "night": "늦었네."}[s]
-    return f"{hello} 캐런 준비됐어."
+    hello = {
+        "morning": ["좋은 아침.", "일어났어?", "아침이네."],
+        "noon": ["왔어?", "안녕, 점심은 먹었어?"],
+        "afternoon": ["왔어?", "안녕."],
+        "evening": ["좋은 저녁.", "왔어? 오늘도 고생했어."],
+        "night": ["늦었네.", "아직 안 잤어?"],
+    }[s]
+    return random.choice(hello)
