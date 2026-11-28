@@ -5,8 +5,9 @@ import ctypes
 import ctypes.wintypes as wt
 from dataclasses import dataclass
 
-user32 = ctypes.windll.user32
-kernel32 = ctypes.windll.kernel32
+# Windows 가 아니면(CK 서버에서 벤치만 돌릴 때) 불러오기만 되게 None. 실제 창 기능은 Windows 에서만 씀
+user32 = ctypes.windll.user32 if hasattr(ctypes, "windll") else None
+kernel32 = ctypes.windll.kernel32 if hasattr(ctypes, "windll") else None
 
 BROWSERS = ("chrome.exe", "msedge.exe", "whale.exe", "firefox.exe", "brave.exe", "opera.exe")
 LECTURE_HINTS = ("panopto", "파놉토", "사이버캠퍼스", "dcs-learning", "강의", "lecture")

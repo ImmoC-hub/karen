@@ -148,12 +148,15 @@ class OllamaRouter:
     """로컬 Ollama (/api/chat, 도구 호출 지원 모델)."""
 
     def __init__(self, model: str, base_url: str = "http://localhost:11434", timeout: float = 180.0,
-                 chat_model: str | None = None):
+                 chat_model: str | None = None, keep_alive: str = "5m", chat_style: str = "v1"):
         self.base_url = base_url.rstrip("/")
+        self.chat_style = chat_style  # "v1" 예전 방식, "v2" 예시 대화·짧은 규칙·끊김 정리·한 번 재생성 (chat_style.py)
+        self.last_retry = False  # 방금 대답을 다시 만들었는지 (벤치 기록용)
         self.timeout = timeout
         self.model = model
         # 대화는 다른 모델로 할 수 있음 (파인튜닝한 라우터는 딱딱한 정해진 대답을 배워서 대화엔 원래 모델이 나음)
         self.chat_model = chat_model or model
+        self.keep_alive = keep_alive
         self.label = f"local:{model}" + (f" / 대화 {self.chat_model}" if self.chat_model != model else "")
         self.think: bool | None = False  # 도구 선택엔 '생각 모드'가 필요 없어서 끔 (지원 안 하면 None)
 
@@ -186,7 +189,7 @@ class OllamaRouter:
 
     def _chat_api(self, payload: dict[str, Any]) -> dict[str, Any]:
         payload.setdefault("stream", False)
-        payload.setdefault("keep_alive", "30m")  # 모델을 메모리에 붙잡아 두어 두 번째부터 빠르게
+        payload.setdefault("keep_alive", self.keep_alive)  # 이 시간 동안 모델을 메모리에 붙잡아 둠 (길면 빠르지만 RAM을 계속 차지)
         if self.think is not None:
             payload["think"] = self.think
         status, body = self._post("/api/chat", payload)
@@ -202,12 +205,33 @@ class OllamaRouter:
         msgs = list(history or [])
         if not msgs or msgs[-1] != {"role": "user", "content": text}:
             msgs.append({"role": "user", "content": text})
-        msg = self._chat_api({
-            "model": self.chat_model,
-            "messages": [{"role": "system", "content": persona()}] + msgs,
-            "options": {"temperature": 0.4, "num_predict": 160},  # 4B는 높으면 반말·엉뚱한 말이 섞임
-        })
-        return clean_reply(msg.get("content") or "")
+        self.last_retry = False
+        if self.chat_style != "v2":
+            msg = self._chat_api({
+                "model": self.chat_model,
+                "messages": [{"role": "system", "content": persona()}] + msgs,
+                "options": {"temperature": 0.4, "num_predict": 160},  # 4B는 높으면 반말·엉뚱한 말이 섞임
+            })
+            return clean_reply(msg.get("content") or "")
+
+        from .chat_style import PERSONA_V2, fewshot_messages, reply_problems, trim_incomplete
+
+        system = PERSONA_V2.format(now=_now_text(), skills=_skills_text())
+        payload_msgs = [{"role": "system", "content": system}] + fewshot_messages() + msgs
+
+        def once(temp: float) -> str:
+            m = self._chat_api({"model": self.chat_model, "messages": payload_msgs,
+                                "options": {"temperature": temp, "num_predict": 160}})
+            return trim_incomplete(clean_reply(m.get("content") or ""))
+
+        reply = once(0.4)
+        bad = reply_problems(reply)
+        if bad:  # 규칙에 걸리면 한 번만 더 (더 낮은 온도로), 덜 걸리는 쪽을 씀
+            self.last_retry = True
+            again = once(0.2)
+            if len(reply_problems(again)) < len(bad):
+                reply = again
+        return reply
 
     def route(self, text: str, context: str = "") -> RouteResult:
         msg = self._chat_api({
@@ -255,7 +279,8 @@ class FallbackRouter:
 
 def make_router(cfg, backend: str | None = None):
     backend = backend or cfg.router_backend
-    local = lambda: OllamaRouter(cfg.local_model, cfg.local_base_url, chat_model=cfg.chat_model)  # noqa: E731
+    local = lambda: OllamaRouter(cfg.local_model, cfg.local_base_url, chat_model=cfg.chat_model,
+                                 keep_alive=cfg.keep_alive, chat_style=cfg.chat_style)  # noqa: E731
     if backend == "local":
         return local()
     if backend == "auto":

@@ -9,3 +9,4 @@ config.toml
 
 # 재생성 가능한 학습 데이터 (python finetune/gen_data.py)
 finetune/data/
+bench_results/

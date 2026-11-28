@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import os
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 (CK 서버): pip install tomli
+    import tomli as tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,6 +30,8 @@ class Config:
     local_model: str
     local_base_url: str
     chat_model: str | None
+    keep_alive: str
+    chat_style: str
     stt_model: str
     stt_language: str
     stt: dict
@@ -60,6 +65,8 @@ def load_config(path: Path | None = None) -> Config:
         local_model=raw["router"].get("local_model", "qwen3.5:4b"),
         local_base_url=raw["router"].get("local_base_url", "http://localhost:11434"),
         chat_model=raw["router"].get("chat_model"),
+        keep_alive=str(raw["router"].get("keep_alive", "5m")),
+        chat_style=str(raw["router"].get("chat_style", "v2")),
         stt_model=raw.get("stt", {}).get("model", "small"),
         stt_language=raw.get("stt", {}).get("language", "ko"),
         stt=raw.get("stt", {}),

@@ -14,6 +14,10 @@ local_model = "qwen3.5:4b"
 # local_model로 쓸 때도 대화는 원래 모델(qwen3.5:4b)이 더 자연스러움
 chat_model = "qwen3.5:4b"
 local_base_url = "http://localhost:11434"
+# 마지막으로 쓴 뒤 Ollama 모델을 메모리에 남겨 둘 시간. 길면 다음 대답이 빠르지만 RAM(내장 GPU 공유)을 계속 차지
+keep_alive = "5m"
+# 대화 대답 방식: "v2" = 예시 대화·짧은 규칙·끊긴 문장 정리·규칙 어기면 한 번 다시 (karen/chat_style.py), "v1" = 예전 방식
+chat_style = "v2"
 # 학교 BAZE 게이트웨이 (Anthropic 호환 엔드포인트). 키는 환경변수 BAZE_API_KEY
 base_url = "https://factchat-cloud.mindlogic.ai/v1/gateway/claude"
 # 도구 선택만 시키므로 작고 빠른 모델이면 충분. 게이트웨이의 /models 목록에 있는 ID여야 함
@@ -21,7 +25,7 @@ model = "claude-haiku-5-5"
 
 [stt]
 # 호출어('캐런') 감지용 faster-whisper 모델 (CPU): tiny/base/small/medium. 첫 실행 때 내려받음 (small ≈ 460MB)
-model = "small"
+model = "tiny"   # small(464MB)보다 메모리를 덜 씀. "캐런"을 잘 못 알아들으면 small 로
 language = "ko"
 # 명령 받아쓰기용 OpenVINO 모델 폴더 (Intel 내장 GPU, pip install openvino-genai). "" 이면 위 model 로 받아씀. 내려받기:
 #   python -c "from huggingface_hub import snapshot_download as d; d('OpenVINO/whisper-large-v3-turbo-int8-ov', local_dir='data/stt/whisper-large-v3-turbo-int8-ov')"

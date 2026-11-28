@@ -1,0 +1,12 @@
+# Karen 9B: qwen3.5:9b 의 글자 모델만 (이미지 처리 부분 projector 0.9GB 는 뺌), 대화 기억 3072 토큰
+# 만들기: ollama create karen-9b -f finetune/Modelfile.karen-9b
+#   (FROM 경로는 qwen3.5:9b 의 model 레이어 GGUF. CK 서버에서 받은 파일)
+FROM C:\Users\aig03\models\qwen3.5-9b-q4_K_M.gguf
+TEMPLATE {{ .Prompt }}
+RENDERER qwen3.5
+PARSER qwen3.5
+PARAMETER presence_penalty 1.5
+PARAMETER temperature 1
+PARAMETER top_k 20
+PARAMETER top_p 0.95
+PARAMETER num_ctx 3072
