@@ -122,17 +122,10 @@ def shutdown() -> None:
 
 def gui_main(cfg, args) -> None:
     """화면 오른쪽 아래 캐런 창. Tk는 메인 스레드, Karen(듣기·도구 실행)은 작업 스레드."""
-    import ctypes
+    import queue
 
     from . import winutil
     from .gui import KarenGUI
-
-    # 한 번에 하나만: 둘이 뜨면 코파일럿 키·마이크를 서로 잡아먹음
-    _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\KarenVoiceAssistantGUI")  # noqa: F841
-    if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
-        print("Karen이 이미 실행 중이에요.")
-        return
-    import queue
 
     winutil.dpi_aware()
     inbox: queue.Queue = queue.Queue()  # 글자 입력·빠른 실행 → 작업 스레드 (음성 준비 전에 넣은 것도 남아 있음)
@@ -220,6 +213,17 @@ def main() -> None:
     ap.add_argument("--no-tts", action="store_true", help="음성 대답 끄기")
     ap.add_argument("--backend", choices=["api", "local", "auto"], help="config의 라우터 백엔드를 이번만 바꿈")
     args = ap.parse_args()
+
+    if args.gui:
+        # 한 번에 하나만: 둘이 뜨면 코파일럿 키·마이크를 서로 잡아먹음. 코파일럿 키(Windows 설정)는 캐런이
+        # 켜져 있어도 Karen.pyw를 또 띄울 수 있어서, 음성 모델을 불러오기 전에 바로 끝냄
+        import ctypes
+
+        global _gui_mutex
+        _gui_mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\KarenVoiceAssistantGUI")
+        if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+            print("Karen이 이미 실행 중이에요.")
+            return
 
     cfg = load_config()
     if (args.voice or args.hotkey or args.gui) and not args.no_tts:
