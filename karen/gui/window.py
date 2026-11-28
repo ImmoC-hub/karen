@@ -277,10 +277,10 @@ class KarenGUI(PanelMixin, FaceMixin):
         pts = self._round_pts(x0, y0, x1, y1, S(10))
         tags = ("ui", tag) if tag else "ui"
         c.create_polygon(*pts, smooth=True, fill=SCREEN, outline=border, width=2, tags=tags)
-        tx = (x0 + S(24)) if side == "l" else (x1 - S(24))
-        d = S(5) if side == "l" else -S(5)
-        c.create_polygon(tx - S(7), y1 - 1, tx + S(7), y1 - 1, tx + d, y1 + tail, fill=SCREEN, outline="", tags="ui")
-        c.create_line(tx - S(7), y1, tx + d, y1 + tail, tx + S(7), y1, fill=border, width=2, tags="ui")
+        if side == "l":  # 꼬리는 캐런 풍선에만 (내 풍선은 꼬리 없음)
+            tx, d = x0 + S(24), S(5)
+            c.create_polygon(tx - S(7), y1 - 1, tx + S(7), y1 - 1, tx + d, y1 + tail, fill=SCREEN, outline="", tags="ui")
+            c.create_line(tx - S(7), y1, tx + d, y1 + tail, tx + S(7), y1, fill=border, width=2, tags="ui")
         cy = y0 + pad
         for text, col, th in texts:
             c.create_text(x0 + pad, cy, text=text, font=font, fill=col, width=wrap, anchor="nw", tags=tags)
