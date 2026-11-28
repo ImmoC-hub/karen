@@ -52,7 +52,9 @@ python -m karen.main           # 텍스트만
   - 포커스를 뺏지 않고, 몇 초 조용하면 저절로 숨음. 오른쪽 클릭 → 숨기기 / Karen 종료
   - 마이크가 계속 켜져 있음 (호출어 감지). 끄려면 `--no-wake` 또는 `[wake] enabled = false`
   - 콘솔 없이 실행: `Karen.pyw` 더블클릭 (또는 `pythonw Karen.pyw`). 이미 켜져 있으면 하나 더 뜨지 않음
-  - 꺼져 있을 때 코파일럿 키로 켜기: `KarenLauncher.pyw`가 따로 떠서 코파일럿 키만 지켜봄 (시작프로그램에 `Karen Launcher.lnk`로 등록). 캐런이 떠 있으면 키를 그대로 넘기고, 없으면 삐 소리와 함께 `Karen.pyw`를 띄움
+  - 꺼져 있을 때 코파일럿 키로 켜기: 캐런을 서명된 MSIX(외부 위치 패키지, `KarenAssistant`)로 등록하고 Windows 설정 → 개인 설정 → 텍스트 입력 → "키보드의 Copilot 키 사용자 지정" → 앱 열기 → Karen. 캐런이 떠 있으면 캐런의 후킹이 키를 먼저 받아 처리하고, 꺼져 있으면 Windows가 `Karen.pyw`를 띄움
+    - 패키지 만들기·다시 설치: `powershell -ExecutionPolicy Bypass -File packaging\msix\build.ps1 -Version 1.0.x.0` (도구는 NuGet `Microsoft.Windows.SDK.BuildTools`를 `C:\Users\aig03\VSCode\Karen_msix\tools\pkg`에 풀어 둔 것. 처음 한 번 자체 서명 인증서 등록에 관리자 확인). 파이썬 경로나 `Karen.pyw` 위치가 바뀌면 다시 만들어야 함
+    - 설정 목록에 나오려면 매니페스트에 `com.microsoft.windows.copilotkeyprovider` 확장이 있어야 함 (서명만으론 안 나옴)
   - 시스템 트레이 아이콘: 왼쪽 클릭 = 말하기, 오른쪽 클릭 = 창 보기 / 호출어 켜기·끄기 / 종료
   - 로그인할 때 자동 실행: `python -m karen.install` (해제: `--remove`). 켜져 있는 동안 코파일럿 키는 항상 Karen 말하기 키
   - 트레이 아이콘이 `^` 안에 숨어 있으면 작업 표시줄로 한 번 끌어다 놓으면 계속 보임
