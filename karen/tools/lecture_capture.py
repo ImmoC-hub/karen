@@ -14,7 +14,7 @@ from PIL import Image
 
 from ..config import ROOT, Config, load_config
 from ..registry import ToolResult, tool
-from .organize_files import _unique, resolve_course
+from .organize_files import _unique, resolve_course, resolve_course_smart
 
 
 def _sig(img: Image.Image) -> np.ndarray:
@@ -178,7 +178,7 @@ def start_lecture_capture(course: str, week: int | None = None) -> ToolResult:
     if _active is not None:
         return ToolResult("지금 이미 캡처하고 있어요. 끝내려면 '캡처 끝'이라고 말해 주세요.")
     cfg = load_config()
-    c = resolve_course(cfg, course)
+    c = resolve_course_smart(cfg, course)
     if c is None:
         names = ", ".join(x.name for x in cfg.courses)
         return ToolResult(f"'{course}'는 제가 모르는 과목이에요. 등록된 과목은 {names}예요.", ok=False)

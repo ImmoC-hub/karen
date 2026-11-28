@@ -1,11 +1,11 @@
 """빠른 실행 목록 (캐런 창이 떠 있을 때 Ctrl 누른 채로 번호).
 
 - calls가 있으면 LLM 없이 그 도구를 바로 실행
-- template이 있으면 입력창을 그 글로 채워서 연다 ('{}' 자리에 커서 → 과목명만 치고 Enter)
-저장된 스킬은 기본 항목 뒤에 붙는다. 번호는 1~9, 0(=10번째)까지.
+- template이 있으면 입력창을 그 글로 채워서 연다 ('{}' 자리에 커서 → 과목·주차만 치고 Enter)
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from .router import Call
@@ -22,23 +22,23 @@ class Quick:
 
 
 BASE = [
-    Quick("다운로드 정리", calls=[Call("organize_files", {})]),
-    Quick("방금 정리 취소", calls=[Call("undo_organize", {})]),
-    Quick("강의 틀기…", template="{} 강의 틀어줘"),
-    Quick("시청 상태", calls=[Call("watch_lecture_status", {})]),
-    Quick("시청 그만", calls=[Call("stop_watch_lecture", {})]),
-    Quick("강의자료 받기…", template="{} 자료 받아줘"),
-    Quick("강의 캡처 시작…", template="{} 캡처 시작"),
-    Quick("캡처 끝 → PDF", calls=[Call("stop_lecture_capture", {})]),
+    Quick("사캠 확인", calls=[Call("lms_check", {})]),
+    Quick("강의 영상 시청", calls=[Call("start_watch_lecture", {})]),
+    Quick("강의 영상 캡처…", template="{} 주차 영상 캡처"),
+    Quick("현황보고", calls=[Call("karen_status", {})]),
 ]
+
+# '컴구 13 주차 영상 캡처', '블체프 5주차 캡처' → LLM 없이 바로 capture_lecture_week
+_CAPTURE = re.compile(r"^\s*(?P<course>.+?)\s*(?P<week>\d{1,2})\s*주\s*차?\s*(?:영상|강의)?\s*(?:을|를)?\s*캡[처쳐]")
 
 
 def items() -> list[Quick]:
-    from . import skills
+    return list(BASE)[:MAX]
 
-    out = list(BASE)
-    try:
-        out += [Quick(f"⚡ {s.name}", calls=[Call("run_skill", {"name": s.name})]) for s in skills.load_all()]
-    except Exception:
-        pass
-    return out[:MAX]
+
+def match_text(text: str) -> list[Call] | None:
+    """빠른 실행 입력창에서 친 글 중 규칙으로 바로 알 수 있는 것."""
+    m = _CAPTURE.match(text or "")
+    if m:
+        return [Call("capture_lecture_week", {"course": m["course"].strip(), "week": int(m["week"])})]
+    return None

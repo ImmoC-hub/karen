@@ -29,6 +29,30 @@ def resolve_course(cfg: Config, text: str) -> Course | None:
     return best[1] if best else None
 
 
+_llm_cache: dict[str, str | None] = {}
+
+
+def resolve_course_smart(cfg: Config, text: str) -> Course | None:
+    """사용자가 말한 과목: 등록된 이름·별칭이 들어 있으면 바로(규칙), 아니면 LLM이 어느 과목인지 해석.
+    ('객체 지향', '알고', '컴퓨터 구조론' 처럼 별칭 목록에 없는 말도 알아듣게.) 파일명 분류에는 쓰지 않는다."""
+    c = resolve_course(cfg, text or "")
+    if c is not None or not (text or "").strip():
+        return c
+    key = _norm(text)
+    if key not in _llm_cache:
+        from ..llm import ask
+
+        names = "\n".join(f"- {x.name} (별칭: {', '.join(x.aliases)})" for x in cfg.courses)
+        ans = ask(
+            "다음은 대학생이 수강 중인 과목 목록이에요.\n" + names +
+            f"\n\n학생이 '{text.strip()}'라고 했어요. 줄임말·띄어쓰기·오타를 감안해서 어느 과목을 말한 건지 "
+            "목록의 과목명 그대로 하나만 답하세요. 어느 것도 아니면 '없음'이라고만 답하세요.",
+            cfg, max_tokens=30, timeout=30)
+        _llm_cache[key] = next((x.name for x in cfg.courses if _norm(x.name) in _norm(ans)), None)
+    name = _llm_cache[key]
+    return next((x for x in cfg.courses if x.name == name), None)
+
+
 def _subdir(cfg: Config, course: Course, filename: str) -> str:
     low = Path(filename).stem.lower()  # 확장자 제외 (hw가 .hwp에 걸리는 것 방지)
     for sub, kws in cfg.subdir_keywords.items():
@@ -95,7 +119,7 @@ def organize_files(course: str | None = None, dry_run: bool = False) -> ToolResu
     cfg = load_config()
     target = None
     if course:
-        target = resolve_course(cfg, course)
+        target = resolve_course_smart(cfg, course)
         if target is None:
             names = ", ".join(c.name for c in cfg.courses)
             return ToolResult(f"'{course}'는 제가 모르는 과목이에요. 등록된 과목은 {names}예요.", ok=False)

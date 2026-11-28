@@ -7,7 +7,7 @@ from ... import history
 from ...config import load_config
 from ...lms.auth import get_credentials
 from ...registry import ToolResult, tool
-from ..organize_files import resolve_course
+from ..organize_files import resolve_course, resolve_course_smart
 from .watcher import Watcher
 
 _active: Watcher | None = None  # 지금 돌고 있는(또는 방금 끝난) 시청
@@ -37,7 +37,7 @@ def start_watch_lecture(course: str | None = None, week: int | None = None, capt
         return ToolResult("이미 강의를 틀어 두고 있어요. '시청 상태'로 확인하거나 '시청 그만'이라고 해주세요.")
     cfg = load_config()
     if course and course.strip():
-        c = resolve_course(cfg, course)
+        c = resolve_course_smart(cfg, course)
         if c is None:
             names = ", ".join(x.name for x in cfg.courses)
             return ToolResult(f"'{course}'는 제가 모르는 과목이에요. 등록된 과목은 {names}예요.", ok=False)

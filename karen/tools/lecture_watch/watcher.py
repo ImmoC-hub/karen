@@ -248,6 +248,34 @@ class Watcher:
         except Exception as e:
             self.log.append(f"'학습종료' 누르기 실패: {type(e).__name__}")
 
+    def _handle_popups(self, ctx, page, handled: set, tries: dict) -> bool:
+        """Panopto 로그인 팝업 처리. 로그인 후 Panopto 홈 창을 닫았으면 True (sign in을 다시 눌러야 함)."""
+        reopened = False
+        for p in ctx.pages:
+            if p is page:
+                continue
+            # 로그인을 마친 팝업이 닫히지 않고 Panopto 홈으로 가면, 닫고 영상 칸의 sign in을 다시 누른다
+            # (이젠 Panopto에 로그인돼 있어 팝업이 바로 닫히고 재생됨)
+            if "panopto.com" in p.url and "/Auth/" not in p.url and "oauth2" not in p.url and "Embed" not in p.url:
+                try:
+                    p.close()
+                except Exception:
+                    pass
+                self.log.append("로그인 후 열린 Panopto 창 닫음")
+                reopened = True
+                continue
+            # Panopto가 연 로그인 팝업이 사캠 SSO 폼까지 오면 저장된 계정으로 로그인
+            if "SSOService" not in p.url or tries.get(id(p), 0) >= 3 or id(p) in handled:
+                continue
+            tries[id(p)] = tries.get(id(p), 0) + 1
+            err = sso_login(p)
+            if err is None:
+                handled.add(id(p))
+                self.log.append("Panopto 로그인 팝업에 계정 입력함")
+            else:
+                self._note(f"Panopto 로그인 팝업 처리 실패 ({tries[id(p)]}/3): {err}")
+        return reopened
+
     def _watch_one(self, ctx, page, v: Video, max_seconds: float | None = None) -> tuple[bool, str]:
         col = self._collector(v) if self.capture else None
         try:
@@ -290,30 +318,9 @@ class Watcher:
                 last_move, last_t, clicks, last_click = time.time(), -1.0, 0, 0.0
                 self._stop.wait(5)
                 continue
-            for p in ctx.pages:
-                if p is page:
-                    continue
-                # 로그인을 마친 팝업이 닫히지 않고 Panopto 홈으로 가면, 닫고 영상 칸의 sign in을 다시 누른다
-                # (이젠 Panopto에 로그인돼 있어 팝업이 바로 닫히고 재생됨)
-                if "panopto.com" in p.url and "/Auth/" not in p.url and "oauth2" not in p.url and "Embed" not in p.url:
-                    try:
-                        p.close()
-                    except Exception:
-                        pass
-                    self.log.append("로그인 후 열린 Panopto 창 닫음")
-                    last_click = 0.0
-                    clicks = min(clicks, 2)  # 다시 누를 기회를 남겨 둔다
-                    continue
-                # Panopto가 연 로그인 팝업이 사캠 SSO 폼까지 오면 저장된 계정으로 로그인
-                if "SSOService" not in p.url or tries.get(id(p), 0) >= 3 or id(p) in handled:
-                    continue
-                tries[id(p)] = tries.get(id(p), 0) + 1
-                err = sso_login(p)
-                if err is None:
-                    handled.add(id(p))
-                    self.log.append("Panopto 로그인 팝업에 계정 입력함")
-                else:
-                    self._note(f"Panopto 로그인 팝업 처리 실패 ({tries[id(p)]}/3): {err}")
+            if self._handle_popups(ctx, page, handled, tries):
+                last_click = 0.0
+                clicks = min(clicks, 2)  # 다시 누를 기회를 남겨 둔다
             st, frame = read_player_state(page)
             if st and frame:
                 d, t = st["d"] or 0, st["t"] or 0

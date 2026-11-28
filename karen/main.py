@@ -63,6 +63,12 @@ def run_calls(calls) -> None:
 def handle(router, text: str) -> None:
     context = convo.context_text()  # 이번 말을 넣기 전의 최근 대화 (라우터 참고용)
     convo.add("user", text)
+    from . import quick
+
+    fast = quick.match_text(text)  # 0) '컴구 13주차 캡처' 같은 정해진 꼴: LLM 안 거침
+    if fast:
+        run_calls(fast)
+        return
     sk = skills.match_trigger(text)  # 1) 로컬 트리거: LLM 안 거침
     if sk is not None:
         io.say(f"'{sk.name}' 시작할게요. ⚡ {len(sk.steps)}단계")
@@ -108,7 +114,8 @@ def loop(router, hint: str) -> None:
 
 
 def shutdown() -> None:
-    for left in (tools.lecture_watch.shutdown(), tools.lecture_capture.shutdown()):  # 시청 먼저 멈추고, 캡처 PDF는 남김
+    for left in (tools.lms_check.shutdown(), tools.lecture_watch.week_capture.stop(), tools.lecture_watch.shutdown(),
+                 tools.lecture_capture.shutdown()):  # 시청 먼저 멈추고, 캡처 PDF는 남김
         if left:
             io.say(left)
 

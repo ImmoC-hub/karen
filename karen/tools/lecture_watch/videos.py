@@ -1,4 +1,4 @@
-"""사캠 '강의수강' 화면에서 볼 동영상 목록을 읽는다 (학습 기간 안의 미완료 [동영상]만)."""
+"""사캠 '강의수강' 화면에서 볼 동영상 목록을 읽는다 (학습 기간 안의 미완료 [동영상], 출석 미반영 제외)."""
 from __future__ import annotations
 
 import re
@@ -29,8 +29,9 @@ def _dt(y: str, mo: str, d: str, h: str, mi: str) -> datetime:
     return datetime(2000 + int(y), int(mo), int(d), int(h), int(mi))
 
 
-def list_videos(page, week: int | None = None, now: datetime | None = None) -> tuple[list[Video], list[str]]:
-    """(볼 영상, 기간 밖이라 건너뛴 영상 설명) 반환."""
+def list_videos(page, week: int | None = None, now: datetime | None = None,
+                skip_no_attend: bool = True) -> tuple[list[Video], list[str]]:
+    """(볼 영상, 기간 밖이라 건너뛴 영상 설명) 반환. '출석 미반영' 영상은 기본으로 뺀다."""
     now = now or datetime.now()
     todo: list[Video] = []
     skipped: list[str] = []
@@ -38,6 +39,8 @@ def list_videos(page, week: int | None = None, now: datetime | None = None) -> t
         if r["badge"] != "동영상" or not r["id"] or not r["week"] or r["state"] == "F":
             continue
         if week is not None and int(r["week"]) != week:
+            continue
+        if skip_no_attend and "출석 미반영" in r["text"]:  # 출석에 안 들어가는 영상은 안 봐도 됨
             continue
         m = _PERIOD.search(r["text"])
         if not m:

@@ -1,0 +1,503 @@
+"""사캠 확인: 수강 중인 모든 과목을 한 번에 훑는다 (백그라운드 스레드, 규칙 기반 Playwright).
+
+과목마다
+- 자료실 + 과제란의 첨부파일 중 아직 과목 폴더에 없는 것을 내려받는다 (과제 첨부는 과목폴더/Homework).
+  목록은 사캠 화면이 부르는 API 응답(JSON)을 엿들어 읽고, 파일은 그 경로(/file/...)를 로그인 세션으로 직접 받는다.
+- 새 과제(아직 마감 전, 처음 보는 것)는 노션 '할 일 목록' DB에 올린다.
+- 새 공지는 요약해서, 새 영상은 제목만 보고한다. 자세한 내용(링크 포함)은 HTML 보고서로 남긴다.
+- 접속·다운로드 실패(네트워크 등)는 따로 모아 보고한다.
+
+'처음 보는 것'은 data/lms_seen.json 으로 판단한다. 처음 실행하면 기존 공지는 최근 7일 것만, 영상은 보고 없이 기록만 한다.
+시청(start_watch_lecture)과 동시에 돌 수 있게 별도 크롬 프로필('check')을 쓴다.
+"""
+from __future__ import annotations
+
+import html
+import json
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from ..config import ROOT, Config, Course, load_config
+from ..lms.browser import BASE, ensure_login, open_context
+from ..registry import ToolResult, tool
+from .organize_files import _subdir
+
+SEEN = ROOT / "data" / "lms_seen.json"
+REPORTS = ROOT / "data" / "reports"
+PROFILE = "check"
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"\s+", "", s or "")
+
+
+def _safe(s: str) -> str:
+    return re.sub(r'[\\/:*?"<>|]+', "_", s).strip() or "file"
+
+
+def short_name(c: Course) -> str:
+    """노션 제목용 줄임말 (시스템프로그래밍 → 시프). 한글 2글자 이상인 가장 짧은 별칭."""
+    if c.short:
+        return c.short
+    cands = [a for a in c.aliases if len(a) >= 2 and re.search(r"[가-힣]", a)]
+    return min(cands, key=len) if cands else c.name
+
+
+def _is_network(e: Exception) -> bool:
+    s = f"{type(e).__name__} {e}"
+    return any(k in s for k in ("net::", "ERR_INTERNET", "ERR_NAME", "ERR_CONNECTION", "ERR_TIMED_OUT", "ECONN",
+                                "getaddrinfo", "ConnectionError", "URLError"))
+
+
+@dataclass
+class Found:
+    """한 과목에서 찾은 것들."""
+    course: Course
+    downloaded: list[tuple[str, Path]] = field(default_factory=list)  # (어디서, 저장경로)
+    tasks: list[dict] = field(default_factory=list)  # 새 과제 (노션 결과 포함)
+    notices: list[dict] = field(default_factory=list)  # 새 공지 (요약 포함)
+    videos: list[dict] = field(default_factory=list)  # 새 영상
+    unwatched: int = 0  # 지금 봐야 할(출석 반영·기간 안·미완료) 영상 수
+    errors: list[str] = field(default_factory=list)
+
+
+def _load_seen() -> dict:
+    try:
+        return json.loads(SEEN.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_seen(seen: dict) -> None:
+    try:
+        SEEN.parent.mkdir(parents=True, exist_ok=True)
+        SEEN.write_text(json.dumps(seen, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _grab(page, match, action, timeout: float = 20_000):
+    """action()을 하는 동안 사캠이 부르는 API 중 match(url)에 맞는 응답 JSON을 받아 온다."""
+    with page.expect_response(lambda r: match(r.url) and r.request.method == "POST", timeout=timeout) as info:
+        action()
+    data = info.value.json()
+    return (data or {}).get("body") or {}
+
+
+def _menu(page, path: str):
+    return lambda: page.locator(f"a[href='{path}']").first.click()
+
+
+class Checker:
+    def __init__(self, cfg: Config, courses: list[Course]):
+        self.cfg = cfg
+        self.courses = courses
+        self.results: list[Found] = []
+        self.fatal: str | None = None
+        self.now_doing = "시작 준비 중"
+        self.idx = 0
+        self.report_path: Path | None = None
+        self.on_end = None
+        self.started = time.time()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    # ---- 바깥 ----
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=30)
+
+    @property
+    def running(self) -> bool:
+        return self._thread.is_alive()
+
+    def status(self) -> str:
+        el = int(time.time() - self.started)
+        return f"사캠 확인 중: {self.now_doing} ({self.idx}/{len(self.courses)}과목, {el // 60}분 {el % 60}초째)"
+
+    # ---- 본체 ----
+    def _run(self) -> None:
+        seen = _load_seen()
+        first_run = not seen
+        for k in ("files", "tasks", "notices", "videos"):
+            seen.setdefault(k, [])
+        try:
+            with open_context(headless=True, profile=PROFILE) as ctx:
+                page = ctx.pages[0] if ctx.pages else ctx.new_page()
+                self.now_doing = "로그인 확인"
+                try:
+                    ok = ensure_login(page)
+                except Exception as e:
+                    self.fatal = ("사캠에 접속하지 못했어요 (네트워크 확인 필요). " if _is_network(e) else "사캠 접속 오류: ") + \
+                        f"{type(e).__name__}: {str(e).splitlines()[0][:100]}"
+                    return
+                if not ok:
+                    self.fatal = ("사캠 로그인에 실패했어요. 비밀번호가 바뀌었으면 터미널에서 "
+                                  "`python -m karen.lms setpw` 를 해 주세요.")
+                    return
+                for i, c in enumerate(self.courses, 1):
+                    if self._stop.is_set():
+                        break
+                    self.idx = i
+                    f = Found(c)
+                    try:
+                        self._course(page, c, f, seen, first_run)
+                    except Exception as e:
+                        kind = "네트워크 문제" if _is_network(e) else "오류"
+                        f.errors.append(f"{kind}로 확인을 못 끝냈어요 ({type(e).__name__}: {str(e).splitlines()[0][:90]})")
+                    self.results.append(f)
+                    _save_seen(seen)
+        except Exception as e:
+            self.fatal = f"사캠 확인 중 오류: {type(e).__name__}: {str(e).splitlines()[0][:120]}"
+        finally:
+            _save_seen(seen)
+            self.now_doing = "마무리"
+            try:
+                self.report_path = self._write_report()
+            except Exception:
+                self.report_path = None
+            if self.on_end and not self._stop.is_set():
+                try:
+                    self.on_end(self.summary(), self.report_path, self.failed)
+                except Exception:
+                    pass
+
+    def _course(self, page, c: Course, f: Found, seen: dict, first_run: bool) -> None:
+        from .lms_download import _open_course
+
+        self.now_doing = f"{c.name} 여는 중"
+        if not _open_course(page, c):
+            f.errors.append("사캠 강의실에서 과목을 찾지 못했어요.")
+            return
+        cdir = self.cfg.semester_dir / c.folder
+        have = {p.name for p in cdir.rglob("*") if p.is_file()} if cdir.exists() else set()
+
+        ctx = dict(cdir=cdir, have=have, seen=seen, first_run=first_run, now=datetime.now())
+        self._section(f, "영상 목록", lambda: self._videos(page, c, f, **ctx))
+        self._section(f, "자료실", lambda: self._archive(page, c, f, **ctx))
+        self._section(f, "과제", lambda: self._tasks(page, c, f, **ctx))
+        self._section(f, "공지", lambda: self._notices(page, c, f, **ctx))
+
+    def _videos(self, page, c: Course, f: Found, cdir: Path, have: set, seen: dict, first_run: bool, now: datetime) -> None:
+        from .lecture_watch.videos import list_videos
+
+        # 1) 영상: 강의수강 화면(지금 열려 있음)
+        rows = page.evaluate(r"""() => [...document.querySelectorAll('li.learningRow')].map(r => ({
+            id: r.id, week: r.dataset.weekno, state: r.dataset.state,
+            badge: ((r.querySelector('.badge')||{}).innerText||'').trim(),
+            title: ((r.querySelector('[data-act=titleDetailContents]')||{}).innerText||'').trim(),
+            text: r.innerText.replace(/\s+/g, ' ')}))""")
+        todo, _ = list_videos(page)
+        f.unwatched = len(todo)
+        for r in rows:
+            if r["badge"] != "동영상" or not r["id"]:
+                continue
+            key = f"{c.name}|{r['id']}"
+            if key in seen["videos"]:
+                continue
+            seen["videos"].append(key)
+            if not first_run:
+                f.videos.append({"week": r["week"], "title": r["title"], "done": r["state"] == "F",
+                                 "no_attend": "출석 미반영" in r["text"]})
+
+    def _archive(self, page, c: Course, f: Found, cdir: Path, have: set, seen: dict, first_run: bool, now: datetime) -> None:
+        # 2) 자료실 (여러 쪽)
+        self.now_doing = f"{c.name} 자료실"
+        is_list = lambda u: u.endswith("/api/v1/archive/list")  # noqa: E731
+        items = _grab(page, is_list, _menu(page, "/std/archive")).get("list") or []
+        for _ in range(30):
+            for it in items:
+                for a in it.get("attach_file_list") or []:
+                    name, path = a.get("file_name"), a.get("save_name")
+                    if not name or not path or name in have:
+                        continue
+                    sub = _subdir(self.cfg, c, name)
+                    dest = (cdir / sub / name) if sub else (cdir / name)
+                    if self._download(page, path, dest, f, f"자료실 · {it.get('boarditem_title', '')}"):
+                        have.add(name)
+            page.wait_for_timeout(300)
+            nxt = self._next_page(page)
+            if nxt is None:
+                break
+            items = _grab(page, is_list, nxt).get("list") or []
+
+    def _tasks(self, page, c: Course, f: Found, cdir: Path, have: set, seen: dict, first_run: bool, now: datetime) -> None:
+        # 3) 과제 (첨부 + 새 과제)
+        self.now_doing = f"{c.name} 과제"
+        tasks = _grab(page, lambda u: u.endswith("/api/v1/task/stdList"), _menu(page, "/std/task")).get("list") or []
+        for t in tasks:
+            for a in t.get("attach_file_list") or []:  # 교수님이 올린 첨부만 (내가 낸 파일은 apply_file_list)
+                name, path = a.get("file_name"), a.get("save_name")
+                if not name or not path or name in have:
+                    continue
+                if self._download(page, path, cdir / "Homework" / name, f, f"과제 · {t.get('report_nm', '')}"):
+                    have.add(name)
+            key = f"{c.name}|{t.get('report_no')}"
+            if key in seen["tasks"]:
+                continue
+            due = self._due(t)
+            if due is not None and due < now:  # 이미 마감 → 노션에 올릴 필요 없음
+                seen["tasks"].append(key)
+                continue
+            if t.get("apply_yn") == "Y":
+                seen["tasks"].append(key)
+                continue
+            info = self._to_notion(c, t, due)
+            f.tasks.append(info)
+            if info.get("ok"):
+                seen["tasks"].append(key)
+
+    def _notices(self, page, c: Course, f: Found, cdir: Path, have: set, seen: dict, first_run: bool, now: datetime) -> None:
+        # 4) 공지 (첫 쪽 = 최근 것들)
+        self.now_doing = f"{c.name} 공지"
+        notices = _grab(page, lambda u: u.endswith("/api/v1/board/notice/list"), _menu(page, "/std/notice")).get("list") or []
+        week_ago = (now - timedelta(days=7)).strftime("%Y-%m-%d")
+        for n in notices:
+            no = n.get("boarditem_no")
+            key = f"{c.name}|{no}"
+            if not no or key in seen["notices"]:
+                continue
+            seen["notices"].append(key)
+            if first_run and (n.get("insert_dt") or "") < week_ago:
+                continue
+            url = f"{BASE}/std/noticeDetail?no={no}&curPage=1"
+            content = ""
+            try:
+                info = _grab(page, lambda u: u.endswith("/api/v1/board/notice/info"),
+                             lambda: page.goto(url, wait_until="domcontentloaded"))
+                content = info.get("boarditem_content") or ""
+            except Exception as e:
+                f.errors.append(f"공지 '{n.get('boarditem_title')}' 본문을 못 읽었어요 ({type(e).__name__})")
+            from ..lms.summary import summarize
+
+            self.now_doing = f"{c.name} 공지 요약"
+            f.notices.append({
+                "title": n.get("boarditem_title", ""), "date": n.get("insert_dt_addtime") or n.get("insert_dt", ""),
+                "writer": n.get("writeruser_name", ""), "url": url,
+                "summary": summarize(n.get("boarditem_title", ""), content, self.cfg) if content else "(본문을 못 읽음)",
+            })
+            page.go_back(wait_until="domcontentloaded")
+
+    def _section(self, f: Found, label: str, fn) -> None:
+        if self._stop.is_set():
+            return
+        try:
+            fn()
+        except Exception as e:
+            msg = str(e).splitlines()[0][:90] if str(e) else ""
+            kind = "네트워크 문제" if _is_network(e) else "오류"
+            f.errors.append(f"{label} 확인 실패 — {kind} ({type(e).__name__}: {msg})")
+
+    def _next_page(self, page):
+        """자료실 목록(#listPage)의 다음 쪽 버튼을 누르는 함수. 마지막 쪽이면 None."""
+        cur = page.locator("#listPage li.active a[data-page]")
+        if not cur.count():
+            return None
+        n = int(cur.first.get_attribute("data-page") or 0) + 1
+        nxt = page.locator(f"#listPage a[data-page='{n}']")
+        if nxt.count():
+            return lambda: nxt.first.click(timeout=10_000)
+        more = page.locator("#listPage li:not(.disabled) a[aria-label='Next']")
+        if more.count() and page.locator("#listPage a[data-page]").count() >= 5:  # 다음 묶음(6쪽~)
+            return lambda: more.first.click(timeout=10_000)
+        return None
+
+    def _download(self, page, path: str, dest: Path, f: Found, where: str) -> bool:
+        url = f"{BASE}/file{path}"
+        try:
+            r = page.request.get(url, timeout=120_000)
+            ctype = (r.headers.get("content-type") or "").lower()
+            if not r.ok or "text/html" in ctype:
+                f.errors.append(f"'{dest.name}' 받기 실패 (HTTP {r.status})")
+                return False
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(r.body())
+            f.downloaded.append((where, dest))
+            return True
+        except Exception as e:
+            kind = "네트워크 문제" if _is_network(e) else type(e).__name__
+            f.errors.append(f"'{dest.name}' 받기 실패 ({kind})")
+            return False
+
+    @staticmethod
+    def _due(t: dict) -> datetime | None:
+        try:
+            return datetime.strptime(f"{t.get('apply_end_dt')} {t.get('apply_end_tm') or '23:59'}", "%Y-%m-%d %H:%M")
+        except (TypeError, ValueError):
+            return None
+
+    def _to_notion(self, c: Course, t: dict, due: datetime | None) -> dict:
+        from .. import notion
+        from ..lms.summary import html_to_text
+
+        name = t.get("report_nm") or "과제"
+        period = f"{t.get('apply_str_dt', '')} {t.get('apply_str_tm', '')} ~ {t.get('apply_end_dt', '')} {t.get('apply_end_tm', '')}".strip()
+        if t.get("add_apply_end_dt"):
+            period += f" (추가 제출 ~{t['add_apply_end_dt']})"
+        content = html_to_text(t.get("report_content") or "")
+        files = [a.get("file_name") for a in t.get("attach_file_list") or [] if a.get("file_name")]
+        info = {"course": c.name, "name": name, "due": due.strftime("%m/%d %H:%M") if due else "마감 미정",
+                "ok": False, "url": None, "note": ""}
+        try:
+            existing = notion.find_task(name, (c.name, *c.aliases, short_name(c)), self.cfg)
+            if existing:
+                info.update(ok=True, url=existing, note="이미 노션에 있음")
+                return info
+            memo = " ".join(content.split())[:150] or name
+            info["url"] = notion.add_task(
+                f"{short_name(c)} {name}" if "과제" in name else f"{short_name(c)} 과제 ({name})", due.strftime("%Y-%m-%dT%H:%M:00+09:00") if due else None,
+                memo, c.name, period, content, files, f"{BASE}/std/task", self.cfg)
+            info.update(ok=True, note="노션에 올림")
+        except Exception as e:
+            info["note"] = f"노션 등록 실패: {e}"
+        return info
+
+    # ---- 결과 ----
+    @property
+    def failed(self) -> bool:
+        return bool(self.fatal) or any(r.errors for r in self.results) or any(
+            not t["ok"] for r in self.results for t in r.tasks)
+
+    def summary(self) -> str:
+        """음성은 첫 줄만 읽으므로 첫 줄에 요약."""
+        if self.fatal:
+            return self.fatal
+        R = self.results
+        nd = sum(len(r.downloaded) for r in R)
+        nt = sum(len(r.tasks) for r in R)
+        nn = sum(len(r.notices) for r in R)
+        nv = sum(len(r.videos) for r in R)
+        uw = sum(r.unwatched for r in R)
+        parts = []
+        if nd:
+            parts.append(f"자료 {nd}개 받음")
+        if nt:
+            parts.append(f"새 과제 {nt}개")
+        if nn:
+            parts.append(f"새 공지 {nn}개")
+        if nv:
+            parts.append(f"새 영상 {nv}개")
+        head = "사캠 확인 끝: " + (", ".join(parts) if parts else "새로운 건 없어요") + "."
+        if uw:
+            head += f" 볼 영상이 {uw}개 남았어요."
+        lines = [head]
+        for r in R:
+            for t in r.tasks:
+                lines.append(f"• [과제] {r.course.name} {t['name']} (~{t['due']}) — {t['note']}")
+        for r in R:
+            for n in r.notices:
+                lines.append(f"• [공지] {r.course.name} {n['title']}: {n['summary']}")
+        for r in R:
+            for v in r.videos:
+                lines.append(f"• [영상] {r.course.name} {v['week']}주차 {v['title']}")
+        for r in R:
+            for where, p in r.downloaded:
+                lines.append(f"• [자료] {r.course.name} {p.name}")
+        for r in R:
+            for e in r.errors:
+                lines.append(f"• [실패] {r.course.name}: {e}")
+        return "\n".join(lines)
+
+    def _write_report(self) -> Path:
+        """링크를 눌러 볼 수 있는 HTML 보고서."""
+        e = html.escape
+        REPORTS.mkdir(parents=True, exist_ok=True)
+        out = REPORTS / f"사캠확인_{time.strftime('%Y%m%d_%H%M')}.html"
+        sec: list[str] = []
+
+        def block(title: str, rows: list[str]) -> None:
+            if rows:
+                sec.append(f"<h2>{e(title)} <span class=n>{len(rows)}</span></h2><ul>" + "".join(rows) + "</ul>")
+
+        R = self.results
+        if self.fatal:
+            sec.append(f"<p class=err>{e(self.fatal)}</p>")
+        block("실패", [f"<li class=err><b>{e(r.course.name)}</b> {e(x)}</li>" for r in R for x in r.errors])
+        block("새 과제", [
+            f"<li><b>{e(r.course.name)}</b> {e(t['name'])} <span class=d>마감 {e(t['due'])}</span><br>"
+            f"<span class=d>{e(t['note'])}</span>"
+            + (f" · <a href='{e(t['url'])}'>노션에서 열기</a>" if t.get("url") else "")
+            + f" · <a href='{BASE}/std/task'>사캠 과제</a></li>"
+            for r in R for t in r.tasks])
+        block("새 공지", [
+            f"<li><b>{e(r.course.name)}</b> <a href='{e(n['url'])}'>{e(n['title'])}</a> "
+            f"<span class=d>{e(n['date'])} · {e(n['writer'])}</span><br>{e(n['summary'])}</li>"
+            for r in R for n in r.notices])
+        block("새 영상", [
+            f"<li><b>{e(r.course.name)}</b> {e(str(v['week']))}주차 {e(v['title'])}"
+            f"<span class=d>{' · 출석 미반영' if v['no_attend'] else ''}{' · 완료' if v['done'] else ''}</span></li>"
+            for r in R for v in r.videos])
+        block("받은 자료", [
+            f"<li><b>{e(r.course.name)}</b> <a href='{e(p.as_uri())}'>{e(p.name)}</a> "
+            f"<span class=d>{e(w)} → <a href='{e(p.parent.as_uri())}'>폴더 열기</a></span></li>"
+            for r in R for w, p in r.downloaded])
+        block("볼 영상 (출석 반영·기간 안·미완료)", [
+            f"<li><b>{e(r.course.name)}</b> {r.unwatched}개</li>" for r in R if r.unwatched])
+        quiet = [r.course.name for r in R if not (r.errors or r.tasks or r.notices or r.videos or r.downloaded)]
+        if quiet:
+            sec.append(f"<p class=d>새 소식 없음: {e(', '.join(quiet))}</p>")
+        out.write_text(f"""<!doctype html><html lang=ko><meta charset=utf-8>
+<title>사캠 확인 {time.strftime('%m/%d %H:%M')}</title>
+<style>
+body{{font-family:'Malgun Gothic',sans-serif;max-width:820px;margin:32px auto;padding:0 16px;background:#0f1410;color:#d8f5dc}}
+h1{{color:#5bff8a;font-size:22px}} h2{{color:#9fe8b0;font-size:16px;border-bottom:1px solid #284a31;padding-bottom:4px;margin-top:28px}}
+.n{{background:#1f3a27;border-radius:9px;padding:0 8px;font-size:12px}} li{{margin:8px 0;line-height:1.55}}
+a{{color:#7cc7ff}} .d{{color:#8aa892;font-size:13px}} .err{{color:#ff8080}} p.note{{color:#8aa892;font-size:12px}}
+</style>
+<h1>사캠 확인 · {time.strftime('%Y-%m-%d %H:%M')}</h1>
+{''.join(sec) or '<p>새로운 건 없어요.</p>'}
+<p class=note>공지 링크는 사캠에서 그 과목 강의실이 열려 있어야 바로 보여요 (아니면 사캠 홈으로 갈 수 있어요).</p>
+</html>""", encoding="utf-8")
+        return out
+
+
+_active: Checker | None = None
+
+
+def active() -> Checker | None:
+    return _active if _active is not None and _active.running else None
+
+
+@tool(
+    name="lms_check",
+    description=(
+        "사캠 확인: 충남대 사이버캠퍼스의 수강 중인 모든 과목을 훑어서 자료실·과제란의 새 첨부파일을 과목 폴더로 받고, "
+        "새 과제는 노션 할 일 목록에 올리고, 새 공지(요약)·새 영상을 보고한다. "
+        "'사캠 확인', '사캠 새 거 있어?', '사이버캠퍼스 확인해줘'."
+    ),
+)
+def lms_check() -> ToolResult:
+    global _active
+    if active():
+        return ToolResult(_active.status())
+    from .. import history
+    from .. import io as kio
+
+    cfg = load_config()
+    _active = Checker(cfg, list(cfg.courses))
+    c = _active
+
+    def on_end(msg: str, report: Path | None, failed: bool) -> None:
+        history.record("lms_check", {}, not failed, msg, time.time() - c.started)
+        (kio.error if failed else kio.say)(msg)
+        if report:
+            kio.emit("link", str(report))
+
+    c.on_end = on_end
+    c.start()
+    return ToolResult(f"사캠 확인을 시작할게요 ({len(cfg.courses)}과목). 끝나면 알려드릴게요.")
+
+
+def shutdown() -> str | None:
+    c = active()
+    if c is None:
+        return None
+    c.stop()
+    return "사캠 확인을 멈췄어요."

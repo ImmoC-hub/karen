@@ -5,7 +5,7 @@ try:
     import tomllib
 except ModuleNotFoundError:  # Python 3.10 (CK 서버): pip install tomli
     import tomli as tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -17,6 +17,7 @@ class Course:
     folder: str
     aliases: tuple[str, ...]
     default_subdir: str | None = None  # None이면 전역 기본값 사용
+    short: str | None = None  # 노션 제목 등에 쓰는 줄임말 (없으면 가장 짧은 한글 별칭)
 
 
 @dataclass(frozen=True)
@@ -44,6 +45,7 @@ class Config:
     default_subdir: str
     subdir_keywords: dict[str, tuple[str, ...]]
     courses: tuple[Course, ...]
+    notion: dict = field(default_factory=dict)
 
     @property
     def semester_dir(self) -> Path:
@@ -78,12 +80,14 @@ def load_config(path: Path | None = None) -> Config:
         lecture_suffixes=tuple(org["lecture_suffixes"]),
         default_subdir=org["default_subdir"],
         subdir_keywords={k: tuple(v) for k, v in org["subdir_keywords"].items()},
+        notion=raw.get("notion", {}),
         courses=tuple(
             Course(
                 name=c["name"],
                 folder=c["folder"],
                 aliases=tuple(c.get("aliases", [])),
                 default_subdir=c.get("default_subdir"),
+                short=c.get("short"),
             )
             for c in raw["courses"]
         ),

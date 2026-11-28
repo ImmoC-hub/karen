@@ -47,11 +47,16 @@ stable_threshold = 1.0    # 직전 확인 때와 이 이하로 변했으면 '멈
 monitor = 1               # 캡처할 모니터 번호 (1 = 주 모니터)
 mode = "window"           # "window" = 강의 중인 브라우저 창만, "monitor" = 모니터 전체
 auto_crop = true          # PDF 만들 때 계속 그대로인 부분(주소창·사이드바)은 잘라냄
+week_dedupe = true        # '강의 영상 캡처'(10초 간격)에서 바로 앞 장과 거의 같은 장면은 빼기
 # region = [0, 0, 1920, 1080]   # [left, top, width, height] 영상 영역만 캡처하고 싶을 때 주석 해제
 # 개인정보 보호: 기본은 모니터 전체가 찍히므로, 알림/메신저가 보일 수 있으면 region을 지정하세요.
 
 [watch]
 mute = true               # 강의 시청(start_watch_lecture) 때 소리 끄기. 들으면서 보려면 false
+
+[notion]
+# '사캠 확인'이 새 과제를 올릴 노션 DB(할 일 목록). 토큰은 `python -m karen.lms notion` 으로 자격 증명 관리자에 저장
+database_id = "3822633cecde8034aec9d46195b7cc08"
 
 [organize]
 # 이 시간(초)보다 최근에 수정된 파일은 다운로드 중일 수 있어 건너뜀
@@ -70,22 +75,26 @@ Homework = ["homework", "과제", "hw"]
 [[courses]]
 name = "객체지향설계"
 folder = "객체지향설계"
-aliases = ["객체지향", "객설", "OOD", "ood"]
+short = "객지설"   # 노션 제목 등에 쓰는 줄임말
+aliases = ["객체지향", "객지설", "OOD", "ood"]
 
 [[courses]]
 name = "블록체인개론"
 folder = "블록체인개론"
+short = "블록체인 개론"
 aliases = ["블록체인개론", "블개론"]
 
 [[courses]]
 name = "블록체인프로그래밍"
 folder = "블록체인개론/블체프"
 default_subdir = ""
+short = "블록체인 프로그래밍"
 aliases = ["블록체인프로그래밍", "블록체인 프로그래밍", "블체프"]
 
 [[courses]]
 name = "시스템프로그래밍"
 folder = "시스템프로그래밍"
+short = "시프"
 aliases = ["시스템프로그래밍", "시프", "sysp", "SysP"]
 
 [[courses]]
@@ -97,6 +106,7 @@ aliases = ["알고리즘", "algorithm"]
 [[courses]]
 name = "인문고전의철학적이해"
 folder = "인문고전의철학적이해"
+short = "인문고전"
 aliases = ["인문고전", "인고", "인문고전의 철학적 이해"]
 
 [[courses]]

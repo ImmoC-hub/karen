@@ -56,6 +56,7 @@ class KarenGUI(PanelMixin, FaceMixin):
         self.heard_text = ""
         self.error_text = ""  # 가장 최근 실패 메시지 (붉은 글씨). 새 명령을 시작하면 지움
         self.lines: list[str] = []
+        self.link = ""  # 말풍선을 누르면 열 파일 (사캠 확인 보고서, 캡처 PDF)
         self.t0 = time.time()
         self._fade_id = 0
 
@@ -84,6 +85,10 @@ class KarenGUI(PanelMixin, FaceMixin):
         self.face = tk.Canvas(root, width=self.fw, height=self.fh, bg=KEY, highlightthickness=0)
         self.face.pack()
         self.face.tag_bind("btn_x", "<Button-1>", lambda e: self.hide())
+        for cv in (self.top, self.face):  # 결과 보고서·PDF가 있으면 캐런 말풍선을 눌러 열기
+            cv.tag_bind("btn_link", "<Button-1>", lambda e: self._open_link())
+            cv.tag_bind("btn_link", "<Enter>", lambda e, c=cv: c.configure(cursor="hand2"))
+            cv.tag_bind("btn_link", "<Leave>", lambda e, c=cv: c.configure(cursor=""))
         for tag, fn in (("btn_yes", lambda e: self._answer(True)), ("btn_no", lambda e: self._answer(False))):
             self.face.tag_bind(tag, "<Button-1>", fn)
         self._apply_mode()
@@ -150,7 +155,7 @@ class KarenGUI(PanelMixin, FaceMixin):
             self.state = v
             self.progress = ""
             if v == "listening":
-                self.heard_text, self.lines, self.error_text = "", [], ""
+                self.heard_text, self.lines, self.error_text, self.link = "", [], "", ""
             if v in ("loading", "listening", "thinking"):
                 self.show()
             if v == "idle":
@@ -163,7 +168,7 @@ class KarenGUI(PanelMixin, FaceMixin):
             self.target_level = float(v or 0.0)
         elif kind == "heard":
             self.heard_text = f"“{v}”" if v else "(아무 말도 못 들었어요)"
-            self.lines, self.error_text = [], ""  # 새 명령 (글자 입력은 'listening'을 안 거침)
+            self.lines, self.error_text, self.link = [], "", ""  # 새 명령 (글자 입력은 'listening'을 안 거침)
             self.show()
         elif kind == "error":  # 도구 실패: 붉은 글씨로, 일반 대답보다 조금 더 오래 보임
             shown = [ln for ln in str(v).splitlines() if ln.strip() and not ln.lstrip().startswith("→")]
@@ -177,6 +182,10 @@ class KarenGUI(PanelMixin, FaceMixin):
                 self.lines = (self.lines + ["\n".join(shown)[:400]])[-3:]
                 self.show()
                 self.hide_at = max(self.hide_at, now + max(self.hide_after, len(shown[0]) * 0.15 + 4))
+        elif kind == "link":  # 끝난 작업의 보고서/PDF 경로 → 말풍선을 누르면 열림
+            self.link = str(v or "")
+            self.show()
+            self.hide_at = max(self.hide_at, now + 20)
         elif kind == "confirm":
             question, ev, box = v
             if self.mode == "menu":
@@ -234,7 +243,16 @@ class KarenGUI(PanelMixin, FaceMixin):
         c.delete(i)
         return x1 - x0, y1 - y0
 
-    def _bubble(self, c, items: list[tuple[str, str]], border: str, side: str, y: int) -> int:
+    def _open_link(self) -> None:
+        import os
+
+        if self.link:
+            try:
+                os.startfile(self.link)
+            except OSError:
+                pass
+
+    def _bubble(self, c, items: list[tuple[str, str]], border: str, side: str, y: int, tag: str = "") -> int:
         """말풍선 하나. items=[(글, 글자색)]. side 'l'(캐런)/'r'(나). y=풍선 위쪽 끝.
         꼬리는 아래(캐런 쪽)를 가리킴. 꼬리 끝의 y를 돌려줌."""
         S, full = self.px, self.full
@@ -257,14 +275,15 @@ class KarenGUI(PanelMixin, FaceMixin):
         x1 = x0 + bw
         y0, y1 = y, y + bh
         pts = self._round_pts(x0, y0, x1, y1, S(10))
-        c.create_polygon(*pts, smooth=True, fill=SCREEN, outline=border, width=2, tags="ui")
+        tags = ("ui", tag) if tag else "ui"
+        c.create_polygon(*pts, smooth=True, fill=SCREEN, outline=border, width=2, tags=tags)
         tx = (x0 + S(24)) if side == "l" else (x1 - S(24))
         d = S(5) if side == "l" else -S(5)
         c.create_polygon(tx - S(7), y1 - 1, tx + S(7), y1 - 1, tx + d, y1 + tail, fill=SCREEN, outline="", tags="ui")
         c.create_line(tx - S(7), y1, tx + d, y1 + tail, tx + S(7), y1, fill=border, width=2, tags="ui")
         cy = y0 + pad
         for text, col, th in texts:
-            c.create_text(x0 + pad, cy, text=text, font=font, fill=col, width=wrap, anchor="nw", tags="ui")
+            c.create_text(x0 + pad, cy, text=text, font=font, fill=col, width=wrap, anchor="nw", tags=tags)
             cy += th + gap
         return y1 + tail
 
@@ -298,9 +317,11 @@ class KarenGUI(PanelMixin, FaceMixin):
         items = [("\n".join(self.lines), GREEN)] if self.lines else []
         if self.error_text:
             items.append((self.error_text, ERR))
+        if items and self.link:
+            items.append(("▶ 눌러서 " + ("PDF 열기" if self.link.lower().endswith(".pdf") else "자세한 보고서 열기"), UTEXT))
         if items:  # 캐런 말풍선 (왼쪽 → 꼬리가 캐런을 가리킴)
             y = self._bubble(t, items, ERR if self.error_text and not self.lines else GREEN, "l",
-                             int(self.fh * 0.12) if full else y)
+                             int(self.fh * 0.12) if full else y, tag="btn_link" if self.link else "")
         if not full:
             t.configure(height=y)
         if self.pending:  # [예]/[아니오] (화면 아래쪽)

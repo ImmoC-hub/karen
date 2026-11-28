@@ -14,7 +14,7 @@ from pathlib import Path
 from ..config import ROOT, Config, Course, load_config
 from ..lms.browser import BASE, ensure_login, open_context
 from ..registry import ToolResult, tool
-from .organize_files import _subdir, resolve_course
+from .organize_files import _subdir, resolve_course, resolve_course_smart
 
 
 @dataclass
@@ -291,7 +291,7 @@ def lms_download(course: str | None = None, week: int | None = None, all_weeks: 
         return ToolResult("강의를 틀어 두는 동안은 같은 크롬 프로필을 써서 자료를 받을 수 없어요. 시청이 끝난 뒤 다시 시켜주세요.", ok=False)
     cfg = load_config()
     if course and course.strip():
-        c = resolve_course(cfg, course)
+        c = resolve_course_smart(cfg, course)
         if c is None:
             names = ", ".join(x.name for x in cfg.courses)
             return ToolResult(f"'{course}'는 제가 모르는 과목이에요. 등록된 과목은 {names}예요.", ok=False)

@@ -11,7 +11,9 @@
 - 같은 크롬 프로필을 쓰므로 시청 중에는 lms_download 를 할 수 없다.
 
 구성: videos(영상 목록) · panopto(플레이어/SSO 헬퍼) · watcher(Watcher 본체) · commands(음성 도구)
+      · week_capture(주차 영상을 10초 간격으로 캡처해 PDF)
 """
 from .commands import is_watching, shutdown, start_watch_lecture, stop_watch_lecture, watch_lecture_status  # noqa: F401
 from .videos import Video, list_videos  # noqa: F401
 from .watcher import Watcher, test_playback  # noqa: F401
+from . import week_capture  # noqa: F401,E402  (capture_lecture_week 도구 등록)

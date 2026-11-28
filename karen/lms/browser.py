@@ -18,13 +18,15 @@ COOKIES = ROOT / "data" / "lms_cookies.json"  # 로그인 토큰이 들어 있�
 
 
 @contextmanager
-def open_context(headless: bool = True, args: list[str] | None = None):
+def open_context(headless: bool = True, args: list[str] | None = None, profile: str | None = None):
+    """profile: 다른 작업(시청 중 사캠 확인·캡처 등)과 동시에 돌 때 쓸 별도 프로필 이름. 로그인은 쿠키 파일로 공유된다."""
     from playwright.sync_api import sync_playwright
 
-    PROFILE.mkdir(parents=True, exist_ok=True)
+    prof = PROFILE if profile is None else PROFILE.with_name(f"chrome-profile-{profile}")
+    prof.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
-            str(PROFILE), channel="chrome", headless=headless, accept_downloads=True, args=args or []
+            str(prof), channel="chrome", headless=headless, accept_downloads=True, args=args or []
         )
         if COOKIES.exists():
             ctx.add_cookies(json.loads(COOKIES.read_text(encoding="utf-8")))
