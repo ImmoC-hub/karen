@@ -5,6 +5,7 @@ import time
 import tkinter as tk
 
 from .. import quick
+from .ime import InlineIME
 from .theme import BG, BTN, BTN_HOT, DIM, FONT, GREEN, SCREEN, TEXT, UBORDER, UTEXT
 from .winapi import (HWND_TOPMOST, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
                      _force_foreground, _work_area, setup_toolwindow, user32)
@@ -41,6 +42,7 @@ class PanelMixin:
         self.phint = tk.Label(body, fg=DIM, bg=BG, font=(FONT, 8), anchor="w")
         self.phint.pack(fill="x", padx=S(11), pady=(S(5), S(7)))
         p.update()
+        self.ime = InlineIME(self.entry)  # 한글 조합 중 글자를 입력창 안에 바로 보여 줌
         self.phwnd = user32.GetAncestor(p.winfo_id(), 2)
         setup_toolwindow(self.phwnd)
         user32.ShowWindow(self.phwnd, SW_HIDE)
@@ -79,6 +81,7 @@ class PanelMixin:
         self.mode = "input"
         self.rows.pack_forget()
         self.entry.pack(fill="x", padx=S(10), ipady=S(5))
+        self.ime.reset()
         self.entry.delete(0, "end")
         self.entry.insert(0, text)
         self.entry.icursor(len(text) if cursor is None else cursor)
