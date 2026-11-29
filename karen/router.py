@@ -20,7 +20,7 @@ SYSTEM = """너는 사용자의 음성 비서 Karen의 '도구 선택기'다.
 - 사용자가 말하지 않은 인자는 넣지 마라.
 - '앞으로 ~라고 하면 ~해줘'처럼 작업 묶음을 기억하라고 하면 save_skill을 호출해라.
 - 사용자 자신에 대한 사실(생일, 일정, 취향 등)을 기억하라고 하면 remember, 잊으라고 하면 forget을 호출해라.
-- 할 일 목록은 todo/delete_todo. 마감 날짜는 계산하지 말고 말한 그대로 넣어라.
+- 할 일 목록(노션 투두)에 대한 요청이면 todo를 호출해라.
 - 한 요청에 여러 작업이 있으면 도구를 여러 번 호출해라.
 - 잡담·인사·기분·일반 질문이나 모호한 말이면 도구를 호출하지 마라 (대답은 다른 곳에서 한다)."""
 
@@ -86,6 +86,48 @@ def _router_system(context: str) -> str:
     return SYSTEM + (f"\n\n{CONTEXT_NOTE}\n{context}" if context else "")
 
 
+GROUP_SYSTEM = """너는 사용자의 음성 비서 Karen의 '도구 선택기'다. 사용자가 한 말은 '{name}' 관련 요청으로 이미 분류됐다.
+아래 도구 중 알맞은 것을 골라 호출해라. 사용자가 말하지 않은 인자는 넣지 마라.
+무엇을 하라는 건지 정말 모르겠을 때만 도구를 호출하지 마라.{hint}"""
+
+
+def _group_system(g: registry.Group, context: str) -> str:
+    s = GROUP_SYSTEM.format(name=g.name, hint=("\n" + g.hint) if g.hint else "")
+    return s + (f"\n\n{CONTEXT_NOTE}\n{context}" if context else "")
+
+
+def two_stage(route_once, text: str, context: str) -> "RouteResult":
+    """1단계: 묶음은 짧은 도구 하나로만 보고 고름 → 묶음이 골리면 2단계: 그 묶음의 자세한 도구만 넣고 다시 고름.
+    route_once(text, system, tools) -> RouteResult
+
+    지름길: 묶음 낱말('할 일', '마감' 등)이 있고 한 가지 일만 시키는 말이면 1단계 없이 바로 2단계 (LLM 한 번).
+    2단계가 아무것도 안 고르면 ("할 일이 너무 많아 힘들어" 같은 잡담) 그 묶음은 아닌 것 → 1단계로 (거기서 또 골려도 무시).
+    묶음까지 골랐는데 2단계가 아무것도 안 고르면 도구 없음 → 대화로 넘어감."""
+    import re
+
+    def pick(g: registry.Group) -> list[Call]:
+        second = route_once(text, _group_system(g, context), registry.schemas(g.name))
+        return [c for c in second.calls if registry.has(c.name) and registry.get(c.name).group == g.name]
+
+    tried: set[str] = set()
+    if not re.search(r"하고\s|그리고|다음에|한\s*다음|하면서", text):
+        for g in registry.groups():
+            if g.keywords and re.search(g.keywords, text):
+                picked = pick(g)
+                if picked:
+                    return RouteResult(calls=picked)
+                tried.add(g.name)
+    first = route_once(text, _router_system(context), registry.schemas())
+    out = RouteResult(message=first.message)
+    for call in first.calls:
+        g = registry.get_group(call.name)
+        if g is None:
+            out.calls.append(call)
+        elif g.name not in tried:
+            out.calls += pick(g)
+    return out
+
+
 def clean_reply(text: str) -> str:
     """대화 대답 다듬기: 생각 태그·마크다운·이모지 제거 (음성으로 읽기 좋게)."""
     import re
@@ -135,11 +177,14 @@ class Router:
         return clean_reply("".join(b.text for b in resp.content if b.type == "text"))
 
     def route(self, text: str, context: str = "") -> RouteResult:
+        return two_stage(self._route_once, text, context)
+
+    def _route_once(self, text: str, system: str, tools: list[dict[str, Any]]) -> RouteResult:
         resp = self.client.messages.create(
             model=self.model,
             max_tokens=1024,
-            system=_router_system(context),
-            tools=registry.schemas(),
+            system=system,
+            tools=tools,
             tool_choice={"type": "auto"},
             messages=[{"role": "user", "content": text}],
         )
@@ -186,13 +231,13 @@ class OllamaRouter:
             raise RuntimeError(f"Ollama에 연결할 수 없어요 ({self.base_url}). Ollama가 켜져 있나요? {e.reason}")
 
     @staticmethod
-    def _tools() -> list[dict[str, Any]]:
+    def _tools(schemas: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
         return [
             {
                 "type": "function",
                 "function": {"name": s["name"], "description": s["description"], "parameters": s["input_schema"]},
             }
-            for s in registry.schemas()
+            for s in (registry.schemas() if schemas is None else schemas)
         ]
 
     def _chat_api(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -242,11 +287,14 @@ class OllamaRouter:
         return reply
 
     def route(self, text: str, context: str = "") -> RouteResult:
+        return two_stage(self._route_once, text, context)
+
+    def _route_once(self, text: str, system: str, tools: list[dict[str, Any]]) -> RouteResult:
         def ask(temp: float) -> dict[str, Any]:
             return self._chat_api({
                 "model": self.model,
-                "messages": [{"role": "system", "content": _router_system(context)}, {"role": "user", "content": text}],
-                "tools": self._tools(),
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": text}],
+                "tools": self._tools(tools),
                 "options": {"temperature": temp, "num_predict": 256},  # 도구 대신 길게 떠드는 시간 제한
             })
 

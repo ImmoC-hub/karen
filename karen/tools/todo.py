@@ -10,7 +10,7 @@ import difflib
 import re
 
 from .. import notion
-from ..registry import ToolResult, tool
+from ..registry import ToolResult, group, tool
 
 STATUSES = ("할 일", "진행 중", "완료")
 CATEGORIES = ("학습", "업무", "개인", "독서", "기타")
@@ -252,45 +252,31 @@ def _choice(val: str | None, options: tuple[str, ...]) -> str | None:
 
 # ── 도구 ─────────────────────────────────────────────────────────────────
 
-# 라우터 프롬프트(로컬 9B는 num_ctx 3072)가 넘치면 앞 도구 설명이 잘려 나가므로, 할 일은 도구 2개로만 짧게 노출한다.
-ACTIONS = ("추가", "보기", "완료", "고치기")
+# 라우터 1단계에는 'todo' 묶음 하나(한 줄)만 보이고, 골리면 2단계에서 아래 도구 5개만 넣고 다시 고른다 (registry.group).
+GROUP = group(
+    "todo",
+    "노션 할 일 목록(투두)에 대한 요청: 할 일 추가·보기·완료·고치기·지우기, 마감 확인",
+    hint="- 마감 날짜는 계산하지 말고 사용자가 말한 표현 그대로 due에 넣어라. 말에 날짜가 없으면 due를 넣지 마라.\n"
+         "- 할 일 이름(title/task)에는 마감 표현을 빼고 넣어라.\n"
+         "- 할 일 얘기를 해도 시키는 말이 아니면(할 일이 많아 힘들다, 마감이 빡세다 같은 기분·잡담) 도구를 호출하지 마라.",
+    keywords=r"할\s*일|투두|todo|to-do|마감",
+)
+_DUE_DESC = "마감. 사용자가 말한 그대로 (예: '내일', '금요일 밤 11시', '12월 5일')"
 
 
 @tool(
-    name="todo",
-    description=(
-        "노션 할 일 목록. 추가('내일까지 장보기 할 일에 넣어'), 보기('할 일 뭐 있어', '이번 주 마감', '밀린 거'), "
-        "완료('hw4 다 했어'), 고치기('장보기 마감 토요일로', '시프 과제 중요로'). 지우기는 delete_todo"
-    ),
+    name="add_todo",
+    description="할 일을 새로 추가한다. '내일까지 알고리즘 과제 할 일에 넣어줘', '금요일에 은행 가기 추가해'",
     parameters={
-        "action": {"type": "string", "enum": list(ACTIONS)},
-        "task": {"type": "string", "description": "할 일 이름 (말한 그대로, 날짜 표현 빼고)"},
-        "due": {"type": "string", "description": "마감, 말한 그대로. 없애라면 없음"},
-        "when": {"type": "string", "enum": list(WHEN), "description": "보기: 기간"},
-        "new_title": {"type": "string", "description": "고치기: 새 이름"},
-        "status": {"type": "string", "enum": list(STATUSES), "description": "고치기"},
-        "priority": {"type": "string", "enum": list(PRIORITIES)},
+        "title": {"type": "string", "description": "할 일 이름 (마감 표현은 빼고)"},
+        "due": {"type": "string", "description": _DUE_DESC},
+        "category": {"type": "string", "enum": list(CATEGORIES), "description": "사용자가 말했을 때만"},
+        "priority": {"type": "string", "enum": list(PRIORITIES), "description": "중요하다/급하다고 했을 때만"},
+        "memo": {"type": "string", "description": "덧붙인 메모가 있을 때만"},
     },
-    required=["action"],
+    required=["title"],
+    group=GROUP,
 )
-def todo(action: str, task: str | None = None, due: str | None = None, when: str | None = None,
-         new_title: str | None = None, status: str | None = None, priority: str | None = None,
-         category: str | None = None, include_done: bool = False) -> ToolResult:
-    a = (action or "").strip()
-    if a in ("보기", "목록", "list"):
-        return list_todos(when=when, category=category, include_done=include_done)
-    if not (task or "").strip():
-        return ToolResult("어떤 할 일인지 이름을 말해 줘.", ok=False)
-    if a in ("추가", "add"):
-        return add_todo(task, due=due, category=category, priority=priority)
-    if a in ("완료", "complete", "done"):
-        return complete_todo(task)
-    if a in ("고치기", "수정", "update"):
-        return update_todo(task, title=new_title, due=due, status=status, priority=priority, category=category)
-    return ToolResult(f"할 일에서 '{action}'은 못 해. 추가·보기·완료·고치기·지우기 중에 말해 줘.", ok=False)
-
-
-
 def add_todo(title: str, due: str | None = None, category: str | None = None,
              priority: str | None = None, memo: str | None = None) -> ToolResult:
     title = (title or "").strip()
@@ -309,6 +295,17 @@ def add_todo(title: str, due: str | None = None, category: str | None = None,
     return ToolResult(f"할 일에{when} 넣어 놨어: {t['title']}", changed=True)
 
 
+@tool(
+    name="list_todos",
+    description="할 일 목록을 읽어 준다. '할 일 뭐 있어?', '오늘 할 일', '이번 주 마감 뭐야', '밀린 거 있어?', '다 한 것도 보여줘'",
+    parameters={
+        "when": {"type": "string", "enum": list(WHEN),
+                 "description": "기간 (오늘/내일/이번 주/다음 주 = 그때까지 마감, 지난 것 = 마감 지난 것). 말 안 하면 넣지 마라"},
+        "category": {"type": "string", "enum": list(CATEGORIES), "description": "사용자가 말했을 때만"},
+        "include_done": {"type": "boolean", "description": "완료한 것도 보여 달라고 했을 때만 true"},
+    },
+    group=GROUP,
+)
 def list_todos(when: str | None = None, category: str | None = None, include_done: bool = False) -> ToolResult:
     now = dt.datetime.now()
     conds: list[dict] = []
@@ -344,6 +341,13 @@ def list_todos(when: str | None = None, category: str | None = None, include_don
     return ToolResult("\n".join(lines))
 
 
+@tool(
+    name="complete_todo",
+    description="할 일을 완료로 표시한다. '알고리즘 hw4 다 했어', '장보기 끝났어', '은행 가기 완료'",
+    parameters={"task": {"type": "string", "description": "할 일 이름 (말한 그대로)"}},
+    required=["task"],
+    group=GROUP,
+)
 def complete_todo(task: str) -> ToolResult:
     t, err = _pick(task, include_done=False)
     if err:
@@ -354,6 +358,24 @@ def complete_todo(task: str) -> ToolResult:
     return ToolResult(f"'{t['title']}' 완료 체크했어. 잘했네.", changed=True)
 
 
+@tool(
+    name="update_todo",
+    description=(
+        "할 일 내용을 고친다. '장보기 마감 토요일로 바꿔', 'hw4 진행 중으로', '시프 과제 중요로 표시해', "
+        "'은행 가기를 통장 정리로 이름 바꿔'. 바꾸라는 것만 넣는다"
+    ),
+    parameters={
+        "task": {"type": "string", "description": "고칠 할 일 이름 (말한 그대로)"},
+        "title": {"type": "string", "description": "새 이름 (이름을 바꾸라고 할 때만)"},
+        "due": {"type": "string", "description": _DUE_DESC + ". 마감을 없애라고 하면 '없음'"},
+        "status": {"type": "string", "enum": list(STATUSES)},
+        "priority": {"type": "string", "enum": list(PRIORITIES)},
+        "category": {"type": "string", "enum": list(CATEGORIES)},
+        "memo": {"type": "string", "description": "새 메모 (메모를 바꾸라고 할 때만)"},
+    },
+    required=["task"],
+    group=GROUP,
+)
 def update_todo(task: str, title: str | None = None, due: str | None = None, status: str | None = None,
                 priority: str | None = None, category: str | None = None, memo: str | None = None) -> ToolResult:
     due_val, err = _due_arg(due)
@@ -386,10 +408,11 @@ def update_todo(task: str, title: str | None = None, due: str | None = None, sta
 
 @tool(
     name="delete_todo",
-    description="노션 할 일 목록에서 할 일을 지운다. '장보기 할 일 지워' 같은 요청",
-    parameters={"task": {"type": "string", "description": "할 일 이름 (말한 그대로)"}},
+    description="할 일을 목록에서 지운다. '장보기 할 일 지워', '은행 가기 삭제해줘' (다 했다는 말은 complete_todo)",
+    parameters={"task": {"type": "string", "description": "지울 할 일 이름 (말한 그대로)"}},
     required=["task"],
     confirm=True,
+    group=GROUP,
 )
 def delete_todo(task: str, dry_run: bool = False) -> ToolResult:
     t, err = _pick(task, include_done=True)

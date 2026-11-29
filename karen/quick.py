@@ -29,9 +29,9 @@ BASE = [
     Quick("강의 영상 캡처…", template="{} 주차 영상 캡처"),
     Quick("현황보고", calls=[Call("karen_status", {})]),
     Quick("할 일", children=[
-        Quick("할 일 보기", calls=[Call("todo", {"action": "보기"})]),
-        Quick("이번 주 마감", calls=[Call("todo", {"action": "보기", "when": "이번 주"})]),
-        Quick("마감 지난 것", calls=[Call("todo", {"action": "보기", "when": "지난 것"})]),
+        Quick("할 일 보기", calls=[Call("list_todos", {})]),
+        Quick("이번 주 마감", calls=[Call("list_todos", {"when": "이번 주"})]),
+        Quick("마감 지난 것", calls=[Call("list_todos", {"when": "지난 것"})]),
         Quick("추가…", template="할 일 추가: {}"),
         Quick("완료 체크…", template="할 일 완료: {}"),
         Quick("고치기…", template="할 일 고치기: {}"),
@@ -59,6 +59,6 @@ def match_text(text: str) -> list[Call] | None:
     m = _TODO.match(text or "")
     if m:
         if m["op"] == "완료":
-            return [Call("todo", {"action": "완료", "task": m["task"]})]
+            return [Call("complete_todo", {"task": m["task"]})]
         return [Call("delete_todo", {"task": m["task"]})]
     return None

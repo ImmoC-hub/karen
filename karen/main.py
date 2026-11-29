@@ -74,7 +74,7 @@ def handle(router, text: str) -> None:
         io.say(f"'{sk.name}' 시작할게. ⚡ {len(sk.steps)}단계")
         run_calls(sk.steps)
         return
-    result = router.route(text, context)  # 2) 작업이면 LLM이 도구 선택
+    result = router.route(text, context)  # 2) 작업이면 LLM이 도구 선택 (도구 묶음이면 2단계)
     if result.calls:
         run_calls(result.calls)
         return
