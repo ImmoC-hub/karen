@@ -20,6 +20,7 @@ SYSTEM = """너는 사용자의 음성 비서 Karen의 '도구 선택기'다.
 - 사용자가 말하지 않은 인자는 넣지 마라.
 - '앞으로 ~라고 하면 ~해줘'처럼 작업 묶음을 기억하라고 하면 save_skill을 호출해라.
 - 사용자 자신에 대한 사실(생일, 일정, 취향 등)을 기억하라고 하면 remember, 잊으라고 하면 forget을 호출해라.
+- 할 일 목록은 todo/delete_todo. 마감 날짜는 계산하지 말고 말한 그대로 넣어라.
 - 한 요청에 여러 작업이 있으면 도구를 여러 번 호출해라.
 - 잡담·인사·기분·일반 질문이나 모호한 말이면 도구를 호출하지 마라 (대답은 다른 곳에서 한다)."""
 
@@ -241,12 +242,20 @@ class OllamaRouter:
         return reply
 
     def route(self, text: str, context: str = "") -> RouteResult:
-        msg = self._chat_api({
-            "model": self.model,
-            "messages": [{"role": "system", "content": _router_system(context)}, {"role": "user", "content": text}],
-            "tools": self._tools(),
-            "options": {"temperature": 0, "num_predict": 256},  # 도구 대신 길게 떠드는 시간 제한
-        })
+        def ask(temp: float) -> dict[str, Any]:
+            return self._chat_api({
+                "model": self.model,
+                "messages": [{"role": "system", "content": _router_system(context)}, {"role": "user", "content": text}],
+                "tools": self._tools(),
+                "options": {"temperature": temp, "num_predict": 256},  # 도구 대신 길게 떠드는 시간 제한
+            })
+
+        try:
+            msg = ask(0)
+        except RuntimeError as e:  # 모델이 도구 호출 형식을 깨뜨리면 Ollama가 500 ("expected element type <function>…") → 한 번 더
+            if "Ollama 500" not in str(e):
+                raise
+            msg = ask(0.3)
         out = RouteResult()
         for tc in msg.get("tool_calls") or []:
             fn = tc.get("function", {})

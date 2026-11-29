@@ -95,13 +95,14 @@ class PanelMixin:
         self.show()
         self._sync_gate()
 
-    def open_menu(self) -> None:
+    def open_menu(self, items: list | None = None, title: str = "빠른 실행") -> None:
+        """빠른 실행 목록. items를 주면 그 세부 목록 (예: '할 일' → 보기·추가·완료…)."""
         if self.pending:
             return
         S = self.px
         if self.mode == "input":
             self.close_panel()
-        self.menu_items = quick.items()
+        self.menu_items = list(items) if items is not None else quick.items()
         self.mode = "menu"
         self._menu_by_hold = False
         self.entry.pack_forget()
@@ -112,15 +113,15 @@ class PanelMixin:
             row.pack(fill="x", pady=(0, S(2)))
             key = tk.Label(row, text=str(i % 10), fg=GREEN, bg=BTN, font=("Consolas", 10, "bold"), width=2)
             key.pack(side="left", padx=(0, S(8)))
-            name = tk.Label(row, text=q.label, fg=TEXT, bg=BG, font=(FONT, 10), anchor="w")
+            name = tk.Label(row, text=q.label + ("  ▸" if q.children else ""), fg=TEXT, bg=BG, font=(FONT, 10), anchor="w")
             name.pack(side="left", fill="x", expand=True)
             for w in (row, key, name):
                 w.bind("<Button-1>", lambda e, n=i: self._run_quick(n))
                 w.bind("<Enter>", lambda e, r=row, nm=name: (r.configure(bg=BTN_HOT), nm.configure(bg=BTN_HOT)))
                 w.bind("<Leave>", lambda e, r=row, nm=name: (r.configure(bg=BG), nm.configure(bg=BG)))
         self.rows.pack(fill="x", padx=S(10))
-        self.ptitle.configure(text="빠른 실행")
-        self.phint.configure(text="Ctrl 누른 채로 번호 · Esc 닫기")
+        self.ptitle.configure(text=title)
+        self.phint.configure(text="Ctrl 누른 채로 번호 · Esc 닫기" if items is None else "번호 누르기 · Esc 닫기")
         self._place_panel()
         user32.ShowWindow(self.phwnd, SW_SHOWNOACTIVATE)  # 목록은 포커스를 안 뺏음 (번호는 후킹으로 받음)
         user32.SetWindowPos(self.phwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
@@ -166,7 +167,9 @@ class PanelMixin:
         if not 1 <= n <= len(items):
             return
         q = items[n - 1]
-        if q.template is not None:  # 과목명 같은 빈칸이 있음 → 입력창을 채워서 열기
+        if q.children:  # 세부 목록 열기 (Ctrl을 떼도 닫히지 않음 → 번호만 눌러 고름)
+            self.open_menu(q.children, f"빠른 실행 › {q.label}")
+        elif q.template is not None:  # 과목명 같은 빈칸이 있음 → 입력창을 채워서 열기
             pos = q.template.find("{}")
             self.open_input(q.template.replace("{}", ""), max(pos, 0))
         else:

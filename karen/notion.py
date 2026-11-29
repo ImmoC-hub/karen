@@ -145,3 +145,76 @@ def add_task(title: str, due_iso: str | None, memo: str, course: str, period: st
     children.append(_para("사이버캠퍼스 과제", "제출처: ", link=link))
     page = _call("POST", "/pages", {"parent": {"database_id": database_id(cfg)}, "properties": props, "children": children})
     return page.get("url", "")
+
+
+# ── 할 일 CRUD (karen/tools/todo.py 에서 씀) ──────────────────────────────
+
+def _plain(rich: list) -> str:
+    return "".join(x.get("plain_text", "") for x in rich or [])
+
+
+def task_from_page(p: dict) -> dict:
+    """노션 페이지 → {id, url, title, status, due, category, priority, memo}"""
+    pr = p.get("properties", {})
+
+    def sel(name: str) -> str | None:
+        v = pr.get(name, {})
+        return (v.get(v.get("type", "")) or {}).get("name") if v else None
+
+    return {
+        "id": p.get("id", ""),
+        "url": p.get("url", ""),
+        "title": _plain(pr.get("작업", {}).get("title", [])),
+        "status": sel("상태"),
+        "due": ((pr.get("마감일", {}).get("date") or {}).get("start")),
+        "category": sel("카테고리"),
+        "priority": sel("우선순위"),
+        "memo": _plain(pr.get("메모", {}).get("rich_text", [])),
+    }
+
+
+def query_tasks(filter_: dict | None = None, limit: int = 200, cfg=None) -> list[dict]:
+    """할 일 목록 조회 (마감일 빠른 순, 마감 없는 건 뒤)."""
+    body: dict = {"sorts": [{"property": "마감일", "direction": "ascending"}], "page_size": min(100, limit)}
+    if filter_:
+        body["filter"] = filter_
+    out: list[dict] = []
+    while len(out) < limit:
+        res = _call("POST", f"/databases/{database_id(cfg)}/query", body)
+        out += [task_from_page(p) for p in res.get("results", [])]
+        if not res.get("has_more"):
+            break
+        body["start_cursor"] = res.get("next_cursor")
+    return out[:limit]
+
+
+def task_props(title: str | None = None, status: str | None = None, due: str | None | bool = False,
+               category: str | None = None, priority: str | None = None, memo: str | None = None) -> dict:
+    """바꿀 값만 노션 속성으로. due=None 이면 마감일 지우기, False면 그대로."""
+    props: dict = {}
+    if title is not None:
+        props["작업"] = {"title": [{"text": {"content": title[:200]}}]}
+    if status is not None:
+        props["상태"] = {"status": {"name": status}}
+    if due is not False:
+        props["마감일"] = {"date": {"start": due} if due else None}
+    if category is not None:
+        props["카테고리"] = {"select": {"name": category}}
+    if priority is not None:
+        props["우선순위"] = {"select": {"name": priority}}
+    if memo is not None:
+        props["메모"] = {"rich_text": [{"text": {"content": memo[:1900]}}]}
+    return props
+
+
+def create_task(props: dict, cfg=None) -> dict:
+    return task_from_page(_call("POST", "/pages", {"parent": {"database_id": database_id(cfg)}, "properties": props}))
+
+
+def update_task(page_id: str, props: dict) -> dict:
+    return task_from_page(_call("PATCH", f"/pages/{page_id}", {"properties": props}))
+
+
+def archive_task(page_id: str) -> None:
+    """지우기 = 노션 휴지통으로 (30일 안에 되살릴 수 있음)."""
+    _call("PATCH", f"/pages/{page_id}", {"archived": True})
