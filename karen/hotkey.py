@@ -123,10 +123,10 @@ def _digit(vk: int) -> int:
 
 
 class KeyGate(_Hook):
-    """캐런 창이 떠 있을 때만(active) Enter / Ctrl / 번호키를 가로챈다.
+    """캐런 창이 떠 있을 때만(active) Ctrl+번호 / Esc를, 듣는 중엔 Enter도 가로챈다.
 
     on_event(kind, value) 를 후킹 스레드에서 부른다 (GUI 큐에 넣기만 할 것).
-      enter       : Enter (Ctrl/Alt 없이)        → 입력창
+      enter       : 듣는 중(listening)에만 Enter (Ctrl/Alt 없이) → 입력창
       ctrl_down   : Ctrl 누름 (누른 채로 잠시 있으면 GUI가 빠른 실행 목록을 띄움)
       ctrl_tap    : Ctrl만 눌렀다 뗌 (딸깍) → 듣는 중이면 녹음 끝
       ctrl_up     : Ctrl 뗌 (누른 채로 띄운 목록은 닫힘)
@@ -140,6 +140,7 @@ class KeyGate(_Hook):
         self.on_event = on_event
         self.active = False  # GUI가 갱신
         self.menu_open = False  # GUI가 갱신
+        self.listening = False  # GUI가 갱신
         self._ctrl = False
         self._other = False  # Ctrl 누른 동안 다른 키도 눌렀나 (Ctrl+C 등은 목록 안 띄움)
         self._eaten: set[int] = set()  # 누름을 삼킨 키는 뗌도 삼킴
@@ -175,7 +176,7 @@ class KeyGate(_Hook):
             self.on_event("quick", n)
             self._eaten.add(vk)
             return True
-        if vk == VK_RETURN and not self._ctrl and w != WM_SYSKEYDOWN:  # SYSKEYDOWN = Alt 같이 누름
+        if vk == VK_RETURN and self.listening and not self._ctrl and w != WM_SYSKEYDOWN:  # SYSKEYDOWN = Alt 같이 누름
             self.on_event("enter", None)
             self._eaten.add(vk)
             return True

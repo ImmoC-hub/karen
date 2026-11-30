@@ -20,7 +20,7 @@ BTN = "#0f2a17"
 BTN_HOT = "#1d4d2a"
 FONT = "Malgun Gothic"
 
-STATUS = {"loading": "준비 중…", "idle": "대기 중 · Enter 입력 · Ctrl+번호 빠른 실행 · Esc 끄기", "listening": "듣는 중… · Ctrl 딸깍 = 말 끝",
+STATUS = {"loading": "준비 중…", "idle": "대기 중 · Ctrl+번호 빠른 실행 · Esc 끄기", "listening": "듣는 중… · Enter 입력 · Ctrl 딸깍 = 말 끝",
           "thinking": "생각 중…"}
 
 KEY = "#010203"  # 투명으로 빠지는 색 (위쪽 말풍선 영역)
