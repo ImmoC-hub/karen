@@ -5,6 +5,7 @@ import time
 import tkinter as tk
 
 from .. import quick
+from ..errors import wants_detail
 from .ime import InlineIME
 from .theme import BG, BTN, BTN_HOT, DIM, FONT, GREEN, SCREEN, TEXT, UBORDER, UTEXT
 from .winapi import (HWND_TOPMOST, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
@@ -50,7 +51,9 @@ class PanelMixin:
     # --- 위 패널 (메인 스레드) ---
     def _sync_gate(self) -> None:
         """후킹이 Enter/Ctrl을 가로챌지: 캐런 창이 떠 있고, 확인 대기 중이 아니고, 입력창에 치는 중이 아닐 때만."""
-        self.gate.active = self.visible and self.pending is None and self.mode != "input"
+        # 오류·자세히 보기를 띄워 둔 채 오래 있을 때(resting)는 다른 앱의 Enter/Esc를 뺏지 않는다
+        self.gate.active = (self.visible and self.pending is None and self.mode != "input"
+                            and not self.dfocus and not self.resting)
         self.gate.menu_open = self.mode == "menu"
 
     def _place_panel(self) -> None:
@@ -138,7 +141,7 @@ class PanelMixin:
         if was_input and restore and self.prev_fg:
             user32.SetForegroundWindow(self.prev_fg)  # 원래 쓰던 창으로 돌려줌
         self.prev_fg = 0
-        self.hide_at = max(self.hide_at, time.time() + self.hide_after)
+        self.touch()
         self._sync_gate()
 
     def _focus_check(self) -> None:
@@ -156,7 +159,9 @@ class PanelMixin:
         text = self.entry.get().strip()
         self.close_panel()
         if text:
-            self.heard_text, self.lines = f"“{text}”", []
+            if not (self.errors and wants_detail(text)):
+                self._new_command()
+                self.heard_text = f"“{text}”"
             self.on_command(text)
             self._relayout()
 
@@ -173,7 +178,9 @@ class PanelMixin:
             pos = q.template.find("{}")
             self.open_input(q.template.replace("{}", ""), max(pos, 0))
         else:
+            self._new_command()
             self.on_command((q.label, q.calls))
+            self._relayout()
 
     def _on_key(self, kind: str, v) -> None:
         if kind == "enter":
@@ -191,6 +198,9 @@ class PanelMixin:
         elif kind == "menu_close" and self.mode == "menu":
             self.close_panel()
         elif kind == "esc":  # 창만 떠 있을 때 Esc = 끄기 (켜진 상태에서 코파일럿 키 누르기와 같음)
+            if self.doc_open is not None:  # 자세히 보기가 떠 있으면 그것만 닫음
+                self.close_detail()
+                return
             self.on_command(quick.CANCEL)  # 하던 녹음은 버림
             self._on("sleep", None)
 

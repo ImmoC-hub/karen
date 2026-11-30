@@ -1,11 +1,31 @@
-"""현황보고: 캐런이 지금 뒤에서 하고 있는 일(사캠 확인·강의 시청·영상 캡처·화면 캡처)을 알려준다."""
+"""현황보고: 캐런이 지금 뒤에서 하고 있는 일(사캠 확인·강의 시청·영상 캡처)을 알려준다."""
 from __future__ import annotations
 
 from ..registry import ToolResult, tool
 
 
+def busy() -> bool:
+    """뒤에서 도는 작업이 있는지 (얼굴 색용. 자주 불리므로 가볍게)."""
+    from . import lms_check
+    from .lecture_watch import is_watching, week_capture
+
+    return bool(lms_check.active() or is_watching() or week_capture.active())
+
+
+def doing() -> str:
+    """지금 뒤에서 하는 일을 짧게 ('강의 틀어 놓은 거 보느라'). 없으면 ''. 바쁜 티를 내는 말에 씀."""
+    from . import lms_check
+    from .lecture_watch import is_watching, week_capture
+
+    if lms_check.active():
+        return "사캠 뒤지느라"
+    if week_capture.active():
+        return "영상 캡처하느라"
+    return "강의 봐 주느라" if is_watching() else ""
+
+
 def lines() -> list[str]:
-    from . import lecture_capture, lms_check
+    from . import lms_check
     from .lecture_watch import commands as watch
     from .lecture_watch import week_capture
 
@@ -19,9 +39,6 @@ def lines() -> list[str]:
     k = week_capture.active()
     if k:
         out.append(k.status())
-    if lecture_capture._active is not None:
-        cap = lecture_capture._active
-        out.append(f"화면 캡처 중: 장면 {len(cap.frames)}장 모음 ('캡처 끝'이라고 하면 PDF로 만들어 줄게)")
     return out
 
 

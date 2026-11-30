@@ -9,6 +9,8 @@ from __future__ import annotations
 import datetime as dt
 import json
 import random
+import re
+import time
 
 from .config import ROOT
 
@@ -42,6 +44,12 @@ BACK = {
     "night": ["또 왔어? 늦었는데 무리하지 마.", "아직 깨어 있었네."],
 }
 ASK = ["오늘은 또 뭐 시키려고?", "뭐 해 줄까?", "뭐 필요해?", "말해 봐."]
+# 뒤에서 일하는 중에 부름 ({}: '강의 봐 주느라')
+BUSY = ["나 지금 {} 바쁜데. 왜?", "{} 정신없어. 빨리 말해 봐.", "잠깐만, {} 손이 모자라. 뭔데?",
+        "또 시키게? 지금 {} 바쁘거든. 일단 말해 봐.", "{} 바쁘지만 들어는 줄게."]
+# 오류를 아직 확인 안 했는데 부름
+OOPS = ["웁스, 아까 거 봤어?", "음… 아까 좀 꼬였어. 봤어?", "미안, 하나 망쳤어. 말해 봐.", "이런, 아까 그거 말하려고?"]
+situation = lambda: ("", "")  # noqa: E731  ("error"|"busy"|"", 하는 일). main이 창의 상태를 보게 바꿔 끼움
 SHORT = ["왜, 불렀어?", "응, 말해.", "듣고 있어.", "응!", "또 불렀네?"]
 
 
@@ -99,12 +107,37 @@ def compose(k: str, now: dt.datetime | None = None, rng: random.Random | None = 
     return r.choice(SHORT)
 
 
+# 바쁠 때 대화 대답 앞에 붙이는 한마디 (9B 모델은 프롬프트로 시켜도 바쁜 티를 거의 안 냄)
+BUSY_TALK = ["나 바쁜데 잘도 부른다.", "바쁜 와중이지만,", "{} 바쁜데 말이야,", "지금 손이 모자라지만,"]
+BUSY_GAP = 180  # 이만큼(초)에 한 번만. 매번 하면 성가심
+_SAD = re.compile(r"힘들|아프|아파|우울|슬프|슬퍼|속상|죽겠|외로|무서|불안|지쳤|지친")
+_busy_said = 0.0
+
+
+def busy_talk(text: str, reply: str) -> str:
+    """뒤에서 일하는 중이면 대답 앞에 바쁜 티를 한마디. 힘들다는 말에는 안 붙임."""
+    global _busy_said
+    mood, what = situation()
+    if mood != "busy" or _SAD.search(text) or time.time() - _busy_said < BUSY_GAP:
+        return reply
+    _busy_said = time.time()
+    return f"{random.choice(BUSY_TALK).format(what)} {reply}"
+
+
 def on_wake(full: bool = True) -> str:
     """부를 때마다 호출. full=False(명령까지 같이 말함)면 첫 인사만 하고 짧은 대답은 생략 → ''."""
     now = dt.datetime.now()
     state = _load()
     k = kind(now, state)
     _save({"day": _day(now), "last": now.timestamp()})
+    mood, what = situation()
+    if full and mood == "error":
+        return random.choice(OOPS)
+    if full and mood == "busy":
+        global _busy_said
+        _busy_said = time.time()  # 방금 말했으니 대답에는 또 안 붙임
+        busy = random.choice(BUSY).format(what)
+        return f"{compose(k, now, ask=False)} {busy}" if k == "first" else busy
     if not full:  # 명령이 이미 있으니 그날 첫 인사만, 묻는 말("뭐 해 줄까?")은 빼고
         return compose(k, now, ask=False) if k == "first" else ""
     return compose(k, now)

@@ -21,9 +21,7 @@ from .bench_cases import CHAT_CASES, HARD2_TOOL_CASES, HARD_CHAT_CASES, HARD_TOO
 
 
 def _ok(cfg, got: dict, want: dict, tool: str) -> bool:
-    """bench._args_ok + 강의 틀기의 capture(캡처하면서/캡처 빼고)도 채점."""
-    if tool == "start_watch_lecture" and bool(got.get("capture")) != bool(want.get("capture")):
-        return False
+    """bench._args_ok 그대로 (예전엔 강의 틀기의 capture도 채점했지만 그 옵션은 없앰)."""
     return _args_ok(cfg, got, want, tool)
 from .config import ROOT, load_config
 from .chat_style import reply_problems

@@ -4,7 +4,9 @@
 - 대기: 줄이 거의 평평하게 숨 쉼        - 듣는 중: 마이크 크기만큼 출렁임
 - 생각 중: 혹 하나가 좌우로 훑음         - 말하는 중: 크게 진동
 들은 말과 캐런의 대답이 글자로 보이고, 확인이 필요하면 [예]/[아니오] 버튼이 뜬다.
-도구가 실패하면 그 이유가 붉은 글씨로 뜬다.
+색: 평소 녹색 / 일하는 중(뒤에서 도는 작업 포함) 주황 / 오류 빨강. 말풍선·글씨·버튼·트레이 아이콘도 같은 색.
+도구가 실패하면 요약이 붉은 글씨로 뜨고, 확인할 때까지(새 명령 / 자세히 보기를 닫음 / 직접 닫음) 창이 안 숨는다.
+'자세히 보기'를 누르면 캐런 왼쪽에 내용이 펼쳐진다 (detail.py).
 한동안 조용하면 저절로 숨는다. 오른쪽 클릭 → 숨기기/종료.
 
 창이 떠 있는 동안(그때만) 키보드:
@@ -27,19 +29,24 @@ import tkinter as tk
 
 from .. import quick, tts
 from ..hotkey import KeyGate
+from .detail import DetailMixin
 from .face import FaceMixin
 from .panel import PanelMixin
-from .theme import (BG, BTN, BTN_HOT, BORDER, DIM_ON_DESKTOP, ERR, KEY, FONT, GREEN, SCAN, SCREEN, STATUS, TEXT,
+from .theme import (BG, BTN_HOT, ERR, KEY, FONT, GREEN, MOODS, SCAN, SCREEN, STATUS, TEXT,
                     UBORDER, UTEXT)
 from .winapi import HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, _work_area, setup_toolwindow, user32
 
 
-class KarenGUI(PanelMixin, FaceMixin):
-    def __init__(self, hide_after: float = 8.0, on_command=None, on_stop=None):
+class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
+    def __init__(self, hide_after: float = 15.0, on_command=None, on_stop=None, is_busy=None,
+                 on_mood=None):
         """on_command(item): 입력창 글(str) / 빠른 실행((이름, [Call])) / quick.CANCEL 을 작업 스레드로 넘김."""
         self.hide_after = hide_after
         self.on_command = on_command or (lambda item: None)
         self.on_stop = on_stop or (lambda: None)  # 듣는 중 Ctrl 딸깍 → 녹음 끝
+        self.is_busy = is_busy or (lambda: False)  # 뒤에서 도는 작업이 있는지
+        self.on_mood = on_mood or (lambda mood: None)  # 얼굴 색이 바뀔 때 (트레이 아이콘도 같이)
+        self.mood = "normal"
         self.mode: str | None = None  # 위 패널: None / "input" / "menu"
         self.menu_items: list[quick.Quick] = []
         self.menu_close_at = 0.0
@@ -54,9 +61,12 @@ class KarenGUI(PanelMixin, FaceMixin):
         self.hide_at = 0.0
         self.pending: tuple[threading.Event, dict] | None = None
         self.heard_text = ""
-        self.error_text = ""  # 가장 최근 실패 메시지 (붉은 글씨). 새 명령을 시작하면 지움
+        self.errors: list[tuple[str, dict]] = []  # 아직 확인 안 한 실패 (요약, 자세히 보기 문서)
+        self.err_serial = 0  # 실패가 생길 때마다 +1
+        self.doc: dict | None = None  # 끝난 작업의 자세히 보기 (사캠 확인 결과)
+        self.resting = False  # 확인할 것이 남아 떠 있기만 한 상태 (키를 가로채지 않음)
         self.lines: list[str] = []
-        self.link = ""  # 말풍선을 누르면 열 파일 (사캠 확인 보고서, 캡처 PDF)
+        self.link = ""  # 말풍선을 누르면 열 파일 (캡처 PDF)
         self.t0 = time.time()
         self._fade_id = 0
 
@@ -79,22 +89,23 @@ class KarenGUI(PanelMixin, FaceMixin):
         # 위: 이름·단축키·말풍선 (투명 배경, 내용만큼만 높이가 늘어남)
         self.top = tk.Canvas(root, width=self.W, height=S(30), bg=KEY, highlightthickness=0)
         self.top.pack()
-        self.top.tag_bind("btn_x", "<Button-1>", lambda e: self.hide())
+        self.top.tag_bind("btn_x", "<Button-1>", lambda e: self.dismiss())
 
         # 아래: 검은 화면 하나 (작은 창은 모서리 둥글게). 화면 전체가 캐런의 얼굴(녹색 줄)
         self.face = tk.Canvas(root, width=self.fw, height=self.fh, bg=KEY, highlightthickness=0)
         self.face.pack()
-        self.face.tag_bind("btn_x", "<Button-1>", lambda e: self.hide())
+        self.face.tag_bind("btn_x", "<Button-1>", lambda e: self.dismiss())
         for cv in (self.top, self.face):  # 결과 보고서·PDF가 있으면 캐런 말풍선을 눌러 열기
-            cv.tag_bind("btn_link", "<Button-1>", lambda e: self._open_link())
-            cv.tag_bind("btn_link", "<Enter>", lambda e, c=cv: c.configure(cursor="hand2"))
-            cv.tag_bind("btn_link", "<Leave>", lambda e, c=cv: c.configure(cursor=""))
+            for tag, fn in (("btn_link", self._open_link), ("btn_detail", self.open_detail)):
+                cv.tag_bind(tag, "<Button-1>", lambda e, f=fn: f())
+                cv.tag_bind(tag, "<Enter>", lambda e, c=cv: c.configure(cursor="hand2"))
+                cv.tag_bind(tag, "<Leave>", lambda e, c=cv: c.configure(cursor=""))
         for tag, fn in (("btn_yes", lambda e: self._answer(True)), ("btn_no", lambda e: self._answer(False))):
             self.face.tag_bind(tag, "<Button-1>", fn)
         self._apply_mode()
 
         self.menu = tk.Menu(root, tearoff=0, bg=BG, fg=TEXT, activebackground=BTN_HOT, activeforeground=GREEN)
-        self.menu.add_command(label="숨기기", command=self.hide)
+        self.menu.add_command(label="숨기기", command=self.dismiss)
         self.menu.add_command(label="Karen 종료", command=self.quit)
         root.bind_all("<Button-3>", lambda e: self.menu.tk_popup(e.x_root, e.y_root))
 
@@ -103,6 +114,7 @@ class KarenGUI(PanelMixin, FaceMixin):
         setup_toolwindow(self.hwnd, noactivate=True, bare=True)
         user32.ShowWindow(self.hwnd, SW_HIDE)
         self._build_panel()
+        self._build_detail()
         self.gate = KeyGate(lambda k, v: self.post("key", (k, v))).start()
         self._relayout()
 
@@ -143,7 +155,7 @@ class KarenGUI(PanelMixin, FaceMixin):
             self._answer(False)
             self.close_panel(restore=False)
             self.state, self.target_level = "idle", 0.0
-            self.hide()
+            self.dismiss()
             return
         elif kind == "key":  # 후킹에서 온 Enter / Ctrl / 번호
             self._on_key(*v)
@@ -155,7 +167,8 @@ class KarenGUI(PanelMixin, FaceMixin):
             self.state = v
             self.progress = ""
             if v == "listening":
-                self.heard_text, self.lines, self.error_text, self.link = "", [], "", ""
+                self.heard_text, self.lines, self.link = "", [], ""  # 오류는 실제로 말이 들어올 때 지움 (부르기만 하면 남음)
+                self.doc = None
             if v in ("loading", "listening", "thinking"):
                 self.show()
             if v == "idle":
@@ -167,22 +180,28 @@ class KarenGUI(PanelMixin, FaceMixin):
         elif kind == "level":
             self.target_level = float(v or 0.0)
         elif kind == "heard":
+            if v:
+                self._new_command()  # 글자 입력은 'listening'을 안 거침
             self.heard_text = f"“{v}”" if v else "(아무 말도 못 들었어)"
-            self.lines, self.error_text, self.link = [], "", ""  # 새 명령 (글자 입력은 'listening'을 안 거침)
             self.show()
         elif kind == "error":  # 도구 실패: 붉은 글씨로, 일반 대답보다 조금 더 오래 보임
-            shown = [ln for ln in str(v).splitlines() if ln.strip() and not ln.lstrip().startswith("→")]
-            if shown:
-                self.error_text = "\n".join(shown)[:400]
-                self.show()
-                self.hide_at = max(self.hide_at, now + max(self.hide_after, len(shown[0]) * 0.15 + 8))
+            summary, doc = v
+            self.errors.append((summary[:400], doc))
+            self.err_serial += 1
+            self.show()
+        elif kind == "doc":  # 끝난 작업의 자세히 보기 (사캠 확인 결과)
+            self.doc = v
+            self.show()
+            self.hide_at = max(self.hide_at, now + 20)
+        elif kind == "detail":  # "자세히 보여줘"
+            self.open_detail()
         elif kind == "say":
             shown = [ln for ln in str(v).splitlines() if ln.strip() and not ln.lstrip().startswith("→")]
             if shown:
                 self.lines = (self.lines + ["\n".join(shown)[:400]])[-3:]
                 self.show()
                 self.hide_at = max(self.hide_at, now + max(self.hide_after, len(shown[0]) * 0.15 + 4))
-        elif kind == "link":  # 끝난 작업의 보고서/PDF 경로 → 말풍선을 누르면 열림
+        elif kind == "link":  # 끝난 작업의 PDF 경로 → 말풍선을 누르면 열림
             self.link = str(v or "")
             self.show()
             self.hide_at = max(self.hide_at, now + 20)
@@ -194,6 +213,43 @@ class KarenGUI(PanelMixin, FaceMixin):
             self.lines = (self.lines + [question])[-3:]
             self.show()
         self._relayout()
+
+    @property
+    def error_text(self) -> str:
+        return "\n".join(s for s, _ in self.errors[-3:])
+
+    def current_doc(self) -> dict | None:
+        """자세히 보기에 넣을 문서: 확인 안 한 오류(최근 것부터), 없으면 끝난 작업의 결과."""
+        if not self.errors:
+            return self.doc
+        docs = [d for _, d in reversed(self.errors)]
+        if len(docs) == 1:
+            return docs[0]
+        rows: list = []
+        for d in docs:
+            rows += [("h", d["title"], None), *d["rows"]]
+        return {"title": f"오류 {len(docs)}개 자세히 보기", "rows": rows}
+
+    def ack_errors(self) -> None:
+        """오류를 확인함 → 빨강 끔."""
+        self.errors = []
+
+    def _new_command(self) -> None:
+        self.ack_errors()
+        self.lines, self.link, self.doc = [], "", None
+
+    def touch(self) -> None:
+        """방금 뭔가 했음 → 숨기는 시각을 뒤로."""
+        self.hide_at = max(self.hide_at, time.time() + self.hide_after)
+        self.resting = False
+
+    def dismiss(self) -> None:
+        """사용자가 직접 닫음 (✕·Esc·코파일럿 키·숨기기): 떠 있던 오류는 확인한 것."""
+        self.close_detail()
+        if self.visible and not self.pending and self.mode != "input":
+            self.ack_errors()
+        self.hide()
+        self._update_mood()
 
     def _answer(self, ok: bool) -> None:
         if self.pending is None:
@@ -229,7 +285,7 @@ class KarenGUI(PanelMixin, FaceMixin):
             self.top.pack(before=c)
             r = S(14)
             c.create_polygon(*self._round_pts(1, 1, self.fw - 1, self.fh - 1, r), smooth=True, fill=SCREEN,
-                             outline=BORDER, width=2)
+                             outline=MOODS[self.mood].border, width=2, tags="frame")
         self.W = self.fw
         self.top.configure(width=self.W)
         for y in range(S(3), self.fh - S(2), max(3, S(3))):  # 옛날 모니터 주사선 (둥근 모서리 안쪽에만)
@@ -252,8 +308,8 @@ class KarenGUI(PanelMixin, FaceMixin):
             except OSError:
                 pass
 
-    def _bubble(self, c, items: list[tuple[str, str]], border: str, side: str, y: int, tag: str = "") -> int:
-        """말풍선 하나. items=[(글, 글자색)]. side 'l'(캐런)/'r'(나). y=풍선 위쪽 끝.
+    def _bubble(self, c, items: list[tuple], border: str, side: str, y: int, tag: str = "") -> int:
+        """말풍선 하나. items=[(글, 글자색[, 누르면 쓸 태그])]. side 'l'(캐런)/'r'(나). y=풍선 위쪽 끝.
         꼬리는 아래(캐런 쪽)를 가리킴. 꼬리 끝의 y를 돌려줌."""
         S, full = self.px, self.full
         font, pad, gap, tail = (FONT, 14 if full else 10), S(9), S(4), S(10)
@@ -261,14 +317,18 @@ class KarenGUI(PanelMixin, FaceMixin):
         wrap = (int(self.W * 0.36) if full else self.W - S(28)) - 2 * pad
         budget = (int(self.fh * 0.3) if full else S(170)) - 2 * pad
         texts, h, w = [], 0, 0
-        for text, col in items:
+        links = [it for it in items if len(it) > 2]
+        for it in items:
+            text, col, own = it[0], it[1], (it[2] if len(it) > 2 else "")
+            # 긴 글이 있어도 아래쪽 '자세히 보기' 줄은 잘리지 않게 그 자리를 남겨 둔다
+            keep = 0 if own else sum(self._measure(c, x[0], font, wrap)[1] + gap for x in links)
             while True:
                 tw, th = self._measure(c, text, font, wrap)
-                if h + th <= budget or len(text) < 12:
+                if h + th + keep <= budget or own or len(text) < 12:
                     break
                 text = text[: int(len(text) * 0.8)].rstrip() + "…"
             h += th + (gap if texts else 0)
-            texts.append((text, col, th))
+            texts.append((text, col, th, own))
             w = max(w, tw)
         bw, bh = w + 2 * pad, h + 2 * pad
         x0 = margin if side == "l" else self.W - margin - bw
@@ -282,13 +342,15 @@ class KarenGUI(PanelMixin, FaceMixin):
             c.create_polygon(tx - S(7), y1 - 1, tx + S(7), y1 - 1, tx + d, y1 + tail, fill=SCREEN, outline="", tags="ui")
             c.create_line(tx - S(7), y1, tx + d, y1 + tail, tx + S(7), y1, fill=border, width=2, tags="ui")
         cy = y0 + pad
-        for text, col, th in texts:
-            c.create_text(x0 + pad, cy, text=text, font=font, fill=col, width=wrap, anchor="nw", tags=tags)
+        for text, col, th, own in texts:
+            c.create_text(x0 + pad, cy, text=text, font=font, fill=col, width=wrap, anchor="nw",
+                          tags=("ui", own) if own else tags)
             cy += th + gap
         return y1 + tail
 
     def _relayout(self) -> None:
         self._apply_mode()
+        m = MOODS[self.mood]
         f, S, full = self.face, self.px, self.full
         t = f if full else self.top  # 전체화면이면 말풍선·글씨도 검은 화면 위에, 아니면 본체 위 투명 영역에
         self.top.delete("ui")
@@ -304,24 +366,28 @@ class KarenGUI(PanelMixin, FaceMixin):
         else:
             t.configure(height=self.TOP_MAX)
             ox, oy = S(12), S(4)
-            t.create_text(ox, oy, text="KAREN", fill=GREEN, font=("Consolas", 11, "bold"), anchor="nw", tags="ui")
-            st = t.create_text(ox, oy + S(22), text=status, fill=DIM_ON_DESKTOP, font=(FONT, 9), anchor="nw",
+            t.create_text(ox, oy, text="KAREN", fill=m.line, font=("Consolas", 11, "bold"), anchor="nw", tags="ui")
+            st = t.create_text(ox, oy + S(22), text=status, fill=m.dim, font=(FONT, 9), anchor="nw",
                                width=self.W - 2 * ox, tags="ui")  # 단축키 안내 (길면 줄바꿈)
-            t.create_text(self.W - ox, oy, text="✕", fill=DIM_ON_DESKTOP, font=("Segoe UI", 10), anchor="ne",
+            t.create_text(self.W - ox, oy, text="✕", fill=m.dim, font=("Segoe UI", 10), anchor="ne",
                           tags=("ui", "btn_x"))
             y = t.bbox(st)[3] + S(6)
         if self.heard_text and full:  # 내 말풍선 (오른쪽, 파형 아래)
             self._bubble(t, [(self.heard_text, UTEXT)], UBORDER, "r", int(self.fh * 0.7))
         elif self.heard_text:
             y = self._bubble(t, [(self.heard_text, UTEXT)], UBORDER, "r", y) + S(2)
-        items = [("\n".join(self.lines), GREEN)] if self.lines else []
+        items: list[tuple] = [("\n".join(self.lines), m.line)] if self.lines else []
         if self.error_text:
             items.append((self.error_text, ERR))
+        acts = []
+        if items and self.current_doc():
+            acts.append(("▶ 자세히 보기", UTEXT, "btn_detail"))
         if items and self.link:
-            items.append(("▶ 눌러서 " + ("PDF 열기" if self.link.lower().endswith(".pdf") else "자세한 보고서 열기"), UTEXT))
+            acts.append(("▶ 눌러서 PDF 열기", UTEXT, "btn_link"))
+        items += acts
         if items:  # 캐런 말풍선 (왼쪽 → 꼬리가 캐런을 가리킴)
-            y = self._bubble(t, items, ERR if self.error_text and not self.lines else GREEN, "l",
-                             int(self.fh * 0.12) if full else y, tag="btn_link" if self.link else "")
+            y = self._bubble(t, items, m.line, "l",
+                             int(self.fh * 0.12) if full else y, tag=acts[0][2] if len(acts) == 1 else "")
         if not full:
             t.configure(height=y)
         if self.pending:  # [예]/[아니오] (화면 아래쪽)
@@ -330,8 +396,8 @@ class KarenGUI(PanelMixin, FaceMixin):
             by = H - (S(60) if full else S(10))
             for i, (label, tag) in enumerate((("예", "btn_yes"), ("아니오", "btn_no"))):
                 x0 = W // 2 - bw - gap // 2 + i * (bw + gap)
-                f.create_rectangle(x0, by - bh, x0 + bw, by, fill=BTN, outline=GREEN, width=2, tags=("ui", tag))
-                f.create_text(x0 + bw // 2, by - bh // 2, text=label, fill=GREEN, font=(FONT, 10, "bold"),
+                f.create_rectangle(x0, by - bh, x0 + bw, by, fill=m.btn, outline=m.line, width=2, tags=("ui", tag))
+                f.create_text(x0 + bw // 2, by - bh // 2, text=label, fill=m.line, font=(FONT, 10, "bold"),
                               tags=("ui", tag))
         self._place()
         self._sync_gate()
@@ -342,6 +408,7 @@ class KarenGUI(PanelMixin, FaceMixin):
         if self.full:  # 작업표시줄 포함 화면 전체
             self.root.geometry(f"{self.fw}x{self.fh}+0+0")
             user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
+            self._raise_detail()
         else:
             _, _, right, bottom = _work_area()
             m = self.px(14)
@@ -350,11 +417,14 @@ class KarenGUI(PanelMixin, FaceMixin):
             self._place_panel()
 
     def show(self) -> None:
-        self.hide_at = max(self.hide_at, time.time() + self.hide_after)
+        self.touch()
         if self.visible:
             return
         self.visible = True
+        self._update_mood()  # 보이기 전에 색부터 (지난 색이 잠깐 비치지 않게)
         self._place()
+        self._draw()
+        self.root.update_idletasks()
         user32.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
         user32.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE)
         self._fade(1.0)
@@ -364,7 +434,9 @@ class KarenGUI(PanelMixin, FaceMixin):
         if not self.visible or self.pending or self.mode == "input":
             return
         self.close_panel()
+        self.close_detail()
         self.visible = False
+        self.resting = False
         tts.set_muted(True)  # 창이 숨으면 = 꺼진 상태 → 하던 말도 끊고, 다시 부를 때까지 조용히
         self._sync_gate()
         self._fade(0.0, then_hide=True)
@@ -381,6 +453,7 @@ class KarenGUI(PanelMixin, FaceMixin):
                 self._on(*self.q.get_nowait())
         except queue.Empty:
             pass
+        self._update_mood()  # 창이 숨어 있어도 (트레이 아이콘 색)
         if self.visible:
             self._draw()
             speaking = tts.busy()
@@ -391,5 +464,12 @@ class KarenGUI(PanelMixin, FaceMixin):
                 self.close_panel()
             if (self.state == "idle" and not self.pending and self.mode is None and not speaking
                     and (self.full or not self._hovered()) and time.time() > self.hide_at):
-                self.hide()
+                if not self.errors and self.doc_open is None:
+                    self.hide()
+                elif not self.resting:  # 확인할 게 남음: 숨기지 않고 작은 창으로 얌전히 떠 있음
+                    self.resting = True
+                    if self.full and self.doc_open is None:
+                        self.full = False
+                        self._relayout()
+                    self._sync_gate()
         self.root.after(33 if self.visible else 100, self._tick)

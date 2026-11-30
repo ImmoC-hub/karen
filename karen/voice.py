@@ -38,7 +38,8 @@ class VoiceInput:
     """inbox: GUI에서 넣는 입력 — 글자(str), 빠른 실행((이름, [Call])), quick.CANCEL(녹음 버리기).
     on_toggle: 코파일럿 키를 누를 때 먼저 불림. True를 돌려주면(= 켜져 있어서 껐음) 호출로 안 침."""
 
-    def __init__(self, cfg: Config, wake: bool = True, inbox: queue.Queue | None = None, on_toggle=None):
+    def __init__(self, cfg: Config, wake: bool = True, inbox: queue.Queue | None = None, on_toggle=None,
+                 on_text=None):
         import sounddevice as sd
 
         from .hotkey import CopilotKey
@@ -59,6 +60,7 @@ class VoiceInput:
         self.audio: queue.Queue[np.ndarray] = queue.Queue()
         self.inbox: queue.Queue = inbox if inbox is not None else queue.Queue()
         self.on_toggle = on_toggle
+        self.on_text = on_text  # 들은 말을 먼저 받아 봄. True를 돌려주면 처리 끝 (라우터로 안 넘김)
         self.with_command = False  # 방금 호출이 "캐런, ~해줘"처럼 명령까지 같이 말한 것인지
         CopilotKey(self._key_pressed).start()
         self.stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", blocksize=BLOCK,
@@ -301,6 +303,9 @@ class VoiceInput:
                 io.emit("heard", f"⚡ {label}")
                 io.emit("state", "thinking")
                 return calls
+            if text and self.on_text and self.on_text(text):
+                print(f"👂 {text!r} → 자세히 보기", flush=True)
+                continue
             if text:
                 io.emit("state", "thinking")  # 글자 입력은 받아쓰기를 안 거쳐서 여기서 알림
             print(f"👂 들은 말: {text!r}" if text else "👂 아무 말도 못 들었어.", flush=True)

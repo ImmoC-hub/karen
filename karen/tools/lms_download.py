@@ -338,4 +338,4 @@ def lms_download(course: str | None = None, week: int | None = None, all_weeks: 
     try:
         return _run(cfg, courses, week, all_weeks, dry_run)
     except Exception as e:
-        return ToolResult(f"앗, 사이버캠퍼스에서 작업하다 문제가 생겼어. ({type(e).__name__}: {e})", ok=False)
+        return ToolResult(f"앗, 사이버캠퍼스에서 작업하다 문제가 생겼어. ({type(e).__name__}: {e})", ok=False, exc=e)

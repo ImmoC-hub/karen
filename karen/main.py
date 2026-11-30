@@ -7,7 +7,7 @@ import threading
 import time
 import traceback
 
-from . import convo, history, io, registry, skills, tools  # noqa: F401  (tools import = 도구 등록)
+from . import convo, errors, history, io, registry, skills, tools  # noqa: F401  (tools import = 도구 등록)
 from .config import load_config
 from .registry import ToolResult
 from .router import make_router
@@ -19,14 +19,17 @@ def _exec(tool, call, **extra) -> ToolResult:
         return tool.fn(**call.args, **extra)
     except Exception as e:
         traceback.print_exc()
-        return ToolResult(f"앗, 하다가 문제가 생겼어. ({type(e).__name__}: {e})", ok=False)
+        return ToolResult(f"앗, 하다가 문제가 생겼어. ({type(e).__name__}: {e})", ok=False, exc=e)
 
 
 def _done(call, res: ToolResult, t0: float) -> None:
     """결과를 작업 이력에 남기고 보여준다. 실패면 붉은 글씨(io.error)."""
     history.record(call.name, call.args, res.ok, res.text, time.time() - t0)
     convo.add("assistant", f"[{call.name} {'완료' if res.ok else '실패'}] {res.text.splitlines()[0] if res.text else ''}")
-    (io.say if res.ok else io.error)(res.text)
+    if res.ok:
+        io.say(res.text)
+    else:
+        io.error(res.text, res.exc)
 
 
 def run_calls(calls) -> None:
@@ -82,14 +85,16 @@ def handle(router, text: str) -> None:
 
 
 def chat(router, text: str, fallback: str = "") -> None:
+    from . import greeting
+
     try:
         reply = router.chat(text, convo.messages())
     except Exception:
         traceback.print_exc()
         reply = ""
     reply = reply or fallback or "응? 잘 못 알아들었어. 한 번만 다시 말해 줘."
-    convo.add("assistant", reply)
-    io.say(reply)
+    convo.add("assistant", reply)  # 앞에 붙는 한마디는 대화 기억에 안 넣음
+    io.say(greeting.busy_talk(text, reply))
 
 
 def loop(router, hint: str = "") -> None:
@@ -112,12 +117,11 @@ def loop(router, hint: str = "") -> None:
                     handle(router, text)
             except Exception as e:  # 한 명령이 실패해도 Karen은 계속 듣기
                 traceback.print_exc()
-                io.error(f"앗, 처리하다가 문제가 생겼어. ({e})")
+                io.error("앗, 처리하다가 문제가 생겼어.", e)
 
 
 def shutdown() -> None:
-    for left in (tools.lms_check.shutdown(), tools.lecture_watch.week_capture.stop(), tools.lecture_watch.shutdown(),
-                 tools.lecture_capture.shutdown()):  # 시청 먼저 멈추고, 캡처 PDF는 남김
+    for left in (tools.lms_check.shutdown(), tools.lecture_watch.week_capture.stop(), tools.lecture_watch.shutdown()):
         if left:
             io.say(left)
 
@@ -131,7 +135,9 @@ def gui_main(cfg, args) -> None:
 
     winutil.dpi_aware()
     inbox: queue.Queue = queue.Queue()  # 글자 입력·빠른 실행 → 작업 스레드 (음성 준비 전에 넣은 것도 남아 있음)
-    gui = KarenGUI(on_command=inbox.put, on_stop=lambda: ctx["voice"].presses.put(None) if "voice" in ctx else None)
+    gui = KarenGUI(on_command=inbox.put, on_stop=lambda: ctx["voice"].presses.put(None) if "voice" in ctx else None,
+                   is_busy=tools.status.busy, on_mood=lambda m: tray.set_mood(m) if tray else None)
+    tray = None
     io.subscribe(gui.post)
     io.confirm = gui.confirm
     ctx: dict = {}  # 작업 스레드가 만든 VoiceInput (트레이 메뉴에서 씀)
@@ -166,7 +172,6 @@ def gui_main(cfg, args) -> None:
             v.wake = not v.wake
             io.say("이제 '캐런'이라고 부르면 대답할게." if v.wake else "호출어는 껐어. 코파일럿 키로 불러.")
 
-    tray = None
     try:
         from .tray import Tray
 
@@ -178,18 +183,36 @@ def gui_main(cfg, args) -> None:
     except Exception:  # 트레이가 안 돼도 창과 단축키는 동작
         traceback.print_exc()
 
+    from . import greeting
+
+    def situation() -> tuple[str, str]:  # 인사·대화 말투: 오류를 확인 안 했으면 머쓱, 뒤에서 일하는 중이면 바쁜 티
+        if gui.errors:
+            return "error", ""
+        what = tools.status.doing()
+        return ("busy", what) if what else ("", "")
+
+    greeting.situation = situation
+
+    def open_detail(text: str) -> bool:  # 오류가 떠 있을 때만 '자세히 보여줘'를 알아들음
+        if gui.errors and errors.wants_detail(text):
+            gui.post("detail")
+            return True
+        return False
+
     def worker() -> None:
         try:
             from .voice import VoiceInput
 
             io.emit("state", "loading")
-            voice = ctx["voice"] = VoiceInput(cfg, wake=not args.no_wake, inbox=inbox, on_toggle=toggle_off)
+            winutil.close_leftover_desktops()  # 지난번에 강제 종료돼 남은 시청·캡처 데스크톱
+            voice = ctx["voice"] = VoiceInput(cfg, wake=not args.no_wake, inbox=inbox, on_toggle=toggle_off,
+                                                on_text=open_detail)
             io.listen = voice.listen
             router = make_router(cfg, args.backend)
             loop(router)
         except Exception as e:
             traceback.print_exc()
-            io.error(f"시작을 못 했어: {e}")
+            io.error("시작을 못 했어.", e)
 
     threading.Thread(target=worker, daemon=True).start()
     try:

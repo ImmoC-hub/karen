@@ -22,16 +22,15 @@ def is_watching() -> bool:
     description=(
         "충남대 사이버캠퍼스 강의수강의 미완료 동영상 강의를 차례로 끝까지 재생(출석용 시청)한다. "
         "학습 기간이 지금인 영상만 본다. 과목을 말하지 않으면 등록된 모든 과목을 훑는다. "
-        "'블체프 강의 틀어줘', '시프 13주차 영상 봐줘', '캡처하면서 강의 돌려줘', '강의 다 틀어줘'."
+        "'블체프 강의 틀어줘', '시프 13주차 영상 봐줘', '강의 다 틀어줘'."
     ),
     parameters={
         "course": {"type": "string", "description": "과목명(줄임말 가능, 예: 블체프, 시프). 말하지 않았으면 생략(전체 과목)."},
         "week": {"type": "integer", "description": "특정 주차만 볼 때 주차 번호. 말하지 않았으면 생략."},
-        "capture": {"type": "boolean", "description": "보는 동안 슬라이드를 캡처해 PDF로 만들라고 했으면 true."},
     },
     required=[],
 )
-def start_watch_lecture(course: str | None = None, week: int | None = None, capture: bool = False) -> ToolResult:
+def start_watch_lecture(course: str | None = None, week: int | None = None) -> ToolResult:
     global _active
     if is_watching():
         return ToolResult("이미 강의 틀어 놨거든. '시청 상태'로 확인하거나 '시청 그만'이라고 해.")
@@ -48,14 +47,17 @@ def start_watch_lecture(course: str | None = None, week: int | None = None, capt
         return ToolResult("사캠 계정이 저장 안 돼 있어. 터미널에서 `python -m karen.lms setpw` 먼저 해 줘.", ok=False)
     from ... import io as kio  # 이 파일의 io(표준 라이브러리)와 구분
 
-    _active = Watcher(courses, week, capture, bool(cfg.watch.get("mute", True)), bool(cfg.watch.get("new_desktop", True)))
+    _active = Watcher(courses, week, bool(cfg.watch.get("mute", True)), bool(cfg.watch.get("new_desktop", True)))
     started = time.time()
     w = _active
 
     def on_end(msg: str) -> None:  # 다 보면 먼저 말 걸기 (화면 출력 + 음성 + 로그). 실패가 있으면 붉은 글씨
-        history.record("start_watch_lecture", {"course": course, "week": week, "capture": capture},
+        history.record("start_watch_lecture", {"course": course, "week": week},
                        not w.failed, msg, time.time() - started)
-        (kio.error if w.failed else kio.say)(msg)  # main이 나중에 바꿔 끼운 say도 쓰이게 io 모듈로 부름
+        if w.failed:  # main이 나중에 바꿔 끼운 say도 쓰이게 io 모듈로 부름
+            kio.error(msg, doc=w.detail_doc())
+        else:
+            kio.say(msg)
 
     _active.on_end = on_end
     _active.start()

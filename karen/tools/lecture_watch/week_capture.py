@@ -21,9 +21,9 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from ...config import ROOT, Course, load_config
-from ...lms.browser import ensure_login, open_context, save_cookies
-from ...winutil import new_desktop, previous_desktop
-from ..lms_download import _open_course
+from ...lms.browser import LoggedOut, ensure_login, open_context, save_cookies
+from ...winutil import go_desktop, new_desktop
+from ..lms_download import _open_course  # noqa: F401
 from .panopto import click_signin, press_play, read_player_state
 from .videos import _ROWS_JS, Video
 from .watcher import Watcher
@@ -70,7 +70,7 @@ class WeekCapturer(Watcher):
 
     def __init__(self, course: Course, week: int):
         cfg = load_config()
-        super().__init__(course, week, capture=False, mute=True, own_desktop=bool(cfg.watch.get("new_desktop", True)))
+        super().__init__(course, week, mute=True, own_desktop=bool(cfg.watch.get("new_desktop", True)))
         self.cfg = cfg
         self.dedupe = bool(cfg.capture.get("week_dedupe", True))
         self.threshold = float(cfg.capture.get("change_threshold", 3.0))
@@ -95,31 +95,34 @@ class WeekCapturer(Watcher):
         return head
 
     def summary(self) -> str:
+        if self.logged_out:
+            return "\n".join(x for x in (self.logged_out, self.result_text) if x)
         return self.result_text or f"{self.label} 캡처를 못 했어. " + (self.log[-1] if self.log else "")
 
     @property
     def failed(self) -> bool:
-        return self.out is None or any(x.startswith(("실패:", "오류:")) for x in self.log)
+        return bool(self.logged_out) or self.out is None or any(x.startswith(("실패:", "오류:")) for x in self.log)
 
     # ---- 스레드 본체 ----
     def _run(self) -> None:
         args = ["--autoplay-policy=no-user-gesture-required", "--mute-audio"]
+        home = None
         try:
             if self.own_desktop:
-                new_desktop()
+                self.desk, home = new_desktop()
             try:
                 cm = open_context(headless=False, args=args, profile="capture")
                 ctx = cm.__enter__()
             finally:
                 if self.own_desktop:
-                    previous_desktop()
+                    go_desktop(home)
             try:
                 page = ctx.pages[0] if ctx.pages else ctx.new_page()
                 self.attach(ctx, page)
                 if not ensure_login(page):
                     self.log.append("오류: 사이버캠퍼스 로그인 실패")
                     return
-                if not _open_course(page, self.course):
+                if not self._open(page, self.course):
                     self.log.append(f"오류: 강의실에서 '{self.course.name}'을 못 찾았어.")
                     return
                 rows = [r for r in page.evaluate(_ROWS_JS)
@@ -133,7 +136,7 @@ class WeekCapturer(Watcher):
                 for v in self.videos:
                     if self._stop.is_set():
                         break
-                    _open_course(page, self.course)
+                    self._open(page, self.course)
                     self.current = v.title
                     ok, why = self._capture_one(ctx, page, v)
                     self.log.append(f"{'완료' if ok else '실패'}: {v.title}{'' if ok else ' (' + why + ')'}")
@@ -141,10 +144,13 @@ class WeekCapturer(Watcher):
                 self.current = None
             finally:
                 cm.__exit__(None, None, None)
+        except LoggedOut:
+            self._report_logout("영상 캡처")
         except Exception as e:
             self.log.append(f"오류: {type(e).__name__}: {e}")
         finally:
             self.current = None
+            self._close_desk()
             try:
                 self._make_pdf()
             except Exception as e:
@@ -165,6 +171,7 @@ class WeekCapturer(Watcher):
         end = time.time() + 180
         self._stop.wait(5)
         while time.time() < end and not self._stop.is_set():
+            self._check_login(page)
             self._dismiss_modal(page)
             if self._handle_popups(ctx, page, handled, tries):
                 last_click, clicks = 0.0, min(clicks, 2)
@@ -248,6 +255,7 @@ class WeekCapturer(Watcher):
         last_sig: np.ndarray | None = None
         stuck = 0
         while not self._stop.is_set() and tm:
+            self._check_login(page)
             t, d = tm["t"], tm["d"] or 0
             self.pos = (t, d)
             if not tm["paused"]:
@@ -388,7 +396,10 @@ def capture_lecture_week(course: str, week: int) -> ToolResult:
 
     def on_end(msg: str) -> None:
         history.record("capture_lecture_week", {"course": c.name, "week": week}, not w.failed, msg, time.time() - started)
-        (kio.error if w.failed else kio.say)(msg)
+        if w.failed:
+            kio.error(msg, doc=w.detail_doc())
+        else:
+            kio.say(msg)
         if w.out:
             kio.emit("link", str(w.out))
 

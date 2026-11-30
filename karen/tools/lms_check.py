@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from ..config import ROOT, Config, Course, load_config
-from ..lms.browser import BASE, ensure_login, open_context
+from ..lms.browser import BASE, ensure_login, on_login_page, open_context
 from ..registry import ToolResult, tool
 from .local_files import LocalFiles, backup
 from .organize_files import dest_dir
@@ -157,6 +157,9 @@ class Checker:
                         f.errors.append(f"{kind}로 확인을 못 끝냈어 ({type(e).__name__}: {str(e).splitlines()[0][:90]})")
                     self.results.append(f)
                     _save_seen(seen)
+                    if f.errors and on_login_page(page):  # 로그인이 풀림 → 남은 과목은 헛일이라 멈추고 보고
+                        f.errors.append("사캠 로그인이 풀려서 여기서 멈췄어.")
+                        break
         except Exception as e:
             self.fatal = f"사캠 확인 중 오류: {type(e).__name__}: {str(e).splitlines()[0][:120]}"
         finally:
@@ -445,8 +448,48 @@ class Checker:
                 lines.append(f"• [실패] {r.course.name}: {e}")
         return "\n".join(lines)
 
+    def detail_doc(self) -> dict:
+        """캐런 창 '자세히 보기'에 넣을 내용 (errors.py의 doc 꼴)."""
+        from ..errors import redact
+
+        R = self.results
+        rows: list[tuple[str, str, str | None]] = [("dim", time.strftime("%Y-%m-%d %H:%M"), None)]
+
+        def block(title: str, items: list[list[tuple[str, str, str | None]]]) -> None:
+            if items:
+                rows.append(("h", f"{title} {len(items)}", None))
+                for it in items:
+                    rows.extend(it)
+
+        if self.fatal:
+            rows.append(("err", redact(self.fatal), None))
+        block("실패", [[("err", redact(f"{r.course.name}: {x}"), None)] for r in R for x in r.errors])
+        block("새 과제", [
+            [("p" if t["ok"] else "err", f"{r.course.name} · {t['name']}", None),
+             ("dim", redact(f"마감 {t['due']} · {t['note']}"), None)]
+            + ([("dim", "노션에서 열기", t["url"])] if t.get("url") else [])
+            + [("dim", "사캠 과제 열기", f"{BASE}/std/task")]
+            for r in R for t in r.tasks])
+        block("새 공지", [
+            [("p", f"{r.course.name} · {n['title']}", n["url"]), ("dim", f"{n['date']} · {n['writer']}", None),
+             ("p", n["summary"], None)]
+            for r in R for n in r.notices])
+        block("새 영상", [
+            [("p", f"{r.course.name} {v['week']}주차 {v['title']}" + (" · 출석 미반영" if v["no_attend"] else "")
+              + (" · 완료" if v["done"] else ""), None)]
+            for r in R for v in r.videos])
+        block("받은 자료", [
+            [("p", f"{r.course.name} · {p.name}", str(p)), ("dim", f"{w} → 폴더 열기", str(p.parent))]
+            for r in R for w, p in r.downloaded])
+        block("볼 영상 (출석 반영·기간 안·미완료)", [
+            [("p", f"{r.course.name} {r.unwatched}개", None)] for r in R if r.unwatched])
+        quiet = [r.course.name for r in R if not (r.errors or r.tasks or r.notices or r.videos or r.downloaded)]
+        if quiet:
+            rows.append(("dim", "새 소식 없음: " + ", ".join(quiet), None))
+        return {"title": "사캠 확인 자세히 보기", "rows": rows}
+
     def _write_report(self) -> Path:
-        """링크를 눌러 볼 수 있는 HTML 보고서."""
+        """링크를 눌러 볼 수 있는 HTML 보고서 (기록용. 캐런 창은 detail_doc을 보여 줌)."""
         e = html.escape
         REPORTS.mkdir(parents=True, exist_ok=True)
         out = REPORTS / f"사캠확인_{time.strftime('%Y%m%d_%H%M')}.html"
@@ -526,9 +569,11 @@ def lms_check() -> ToolResult:
 
     def on_end(msg: str, report: Path | None, failed: bool) -> None:
         history.record("lms_check", {}, not failed, msg, time.time() - c.started)
-        (kio.error if failed else kio.say)(msg)
-        if report:
-            kio.emit("link", str(report))
+        if failed:
+            kio.error(msg, doc=c.detail_doc())
+        else:
+            kio.say(msg)
+            kio.emit("doc", c.detail_doc())
 
     c.on_end = on_end
     c.start()

@@ -1,4 +1,6 @@
 """캐런 창 색·글꼴·상태 문구."""
+from collections import namedtuple
+
 BG = "#060a07"
 SCREEN = "#000000"
 BORDER = "#1b5e2e"
@@ -23,3 +25,9 @@ STATUS = {"loading": "준비 중…", "idle": "대기 중 · Enter 입력 · Ctr
 
 KEY = "#010203"  # 투명으로 빠지는 색 (위쪽 말풍선 영역)
 DIM_ON_DESKTOP = "#7fbf8f"  # 바탕화면 위에 얹히는 작은 글씨 (잘 보이게 조금 밝게)
+
+# 상태(mood)별 색: 줄·말풍선, 줄 바로 바깥 빛, 더 바깥 빛, 테두리, 작은 글씨, 버튼 바탕, 본문 글씨
+Mood = namedtuple("Mood", "line inner outer border dim btn text")
+MOODS = {"normal": Mood(GREEN, GLOW2, GLOW1, BORDER, DIM_ON_DESKTOP, BTN, TEXT),
+         "working": Mood("#ff9f1c", "#6b3d08", "#2b1803", "#7a4a10", "#d9a866", "#2e1d08", "#ffe3bd"),
+         "error": Mood("#ff3b3b", "#6b1414", "#2b0606", "#7a1c1c", "#d98a8a", "#330d0d", "#ffd6d6")}

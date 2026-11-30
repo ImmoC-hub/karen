@@ -51,6 +51,20 @@ def save_cookies(ctx) -> int:
     return len(cookies)
 
 
+class LoggedOut(Exception):
+    """작업 도중 사캠 로그인이 풀림 (다른 곳에서 로그인, 세션 만료 등). 자동으로 다시 로그인하지 않고 멈춰서 보고한다."""
+
+
+def on_login_page(page) -> bool:
+    """사캠이 로그인 페이지로 돌려보낸 상태인지. 잠깐 거쳐 가는 경우도 있어 몇 초 뒤 다시 본다."""
+    for wait in (3_000, 0):
+        if "dcs-lcms.cnu.ac.kr/login" not in page.url:
+            return False
+        if wait:
+            page.wait_for_timeout(wait)
+    return True
+
+
 def is_logged_in(page) -> bool:
     """홈에서 '로그아웃' 버튼이 보이면 로그인 상태."""
     page.goto(f"{BASE}/home", wait_until="domcontentloaded")

@@ -67,7 +67,7 @@ def _videos_or_watch(cmd: str, rest: list[str]) -> None:
             for s in skipped:
                 print("  " + s)
         return
-    w = Watcher(course, week, capture=False, mute=bool(cfg.watch.get("mute", True)))
+    w = Watcher(course, week, mute=bool(cfg.watch.get("mute", True)))
     w.start()
     shown = 0
     try:

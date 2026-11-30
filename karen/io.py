@@ -42,17 +42,16 @@ def _log(text: str) -> None:
         pass
 
 
-def say(text: str, error: bool = False) -> None:
-    """error=True면 실패 알림: 로그에 [오류]로 남고 GUI에는 붉은 글씨(emit 'error')로 뜬다."""
+def say(text: str) -> None:
     if not text:
         return
     try:
         print(text, flush=True)
     except (UnicodeEncodeError, OSError, AttributeError):  # pythonw(콘솔 없음)일 때
         pass
-    _log(("[오류] " if error else "") + text)
+    _log(text)
     tts.speak(text)
-    emit("error" if error else "say", text)
+    emit("say", text)
     for fn in _listeners:
         try:
             fn(text)
@@ -60,8 +59,31 @@ def say(text: str, error: bool = False) -> None:
             pass
 
 
-def error(text: str) -> None:
-    say(text, error=True)
+def error(text: str, exc: BaseException | None = None, doc: dict | None = None) -> None:
+    """실패 알림: 요약해서 말하고(errors.summarize), 전체 내용은 로그와 '자세히 보기'로.
+    exc: 원인 예외 (있으면 원문·위치가 자세히 보기에 들어감), doc: 직접 만든 자세히 보기 문서 (사캠 확인 결과)."""
+    from . import errors
+
+    if not text:
+        return
+    summary = errors.summarize(text, exc)
+    if exc is not None or doc is not None:
+        summary = errors.oops(summary)
+    full = errors.redact(text + (f"\n{type(exc).__name__}: {exc}" if exc is not None else ""))
+    try:
+        print(full, flush=True)
+    except (UnicodeEncodeError, OSError, AttributeError):
+        pass
+    _log("[오류] " + full)
+    if _events:  # GUI: 꺼져(숨어) 있어도 오류는 창을 띄우고 말해 줌
+        tts.set_muted(False)
+    tts.speak(summary.replace("\n", " "))
+    emit("error", (summary, doc or errors.make_doc(text, exc)))
+    for fn in _listeners:
+        try:
+            fn(summary)
+        except Exception:
+            pass
 
 
 def confirm_console(question: str) -> bool:

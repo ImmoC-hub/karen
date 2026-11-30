@@ -1,11 +1,11 @@
-"""캐런 얼굴(녹색 줄) 그리기와 창 페이드 (KarenGUI에 섞여 들어가는 믹스인)."""
+"""캐런 얼굴(줄: 평소 녹색 / 일하는 중 주황 / 오류 빨강) 그리기와 창 페이드 (KarenGUI에 섞여 들어가는 믹스인)."""
 from __future__ import annotations
 
 import math
 import time
 
 from .. import tts
-from .theme import GLOW1, GLOW2, GREEN
+from .theme import MOODS
 from .winapi import SW_HIDE, user32
 
 
@@ -29,6 +29,22 @@ class FaceMixin:
                     self._relayout()
 
         step()
+
+    def _mood_now(self) -> str:
+        """오류(확인 전까지) > 일하는 중(명령 처리·뒤에서 도는 작업, 듣는 중이어도) > 평소. 듣는 중인지는 줄 모양으로 보임."""
+        if self.error_text:
+            return "error"
+        return "working" if self.state == "thinking" or self.is_busy() else "normal"
+
+    def _update_mood(self) -> None:
+        mood = self._mood_now()
+        if mood == self.mood:
+            return
+        self.mood = mood
+        self.face.itemconfigure("frame", outline=MOODS[mood].border)
+        self._relayout()  # 글씨·말풍선·버튼 색
+        self._detail_theme()
+        self.on_mood(mood)
 
     def _draw(self) -> None:
         c, w, h = self.face, self.fw, self.fh
@@ -55,7 +71,8 @@ class FaceMixin:
             pts += [pad + x * (w - 2 * pad), cy + y]
         c.delete("wave")
         k = 2.5 if self.full else 1
-        for width, col in ((S(10 * k), GLOW1), (S(5 * k), GLOW2), (max(2, S(2.4 * k)), GREEN)):
+        line, inner, outer = MOODS[self.mood][:3]
+        for width, col in ((S(10 * k), outer), (S(5 * k), inner), (max(2, S(2.4 * k)), line)):
             c.create_line(*pts, fill=col, width=width, smooth=True, capstyle="round", joinstyle="round",
                           tags="wave")
         if c.find_withtag("ui"):

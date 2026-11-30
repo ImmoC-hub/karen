@@ -40,16 +40,9 @@ names = ["캐런", "카렌", "케런", "캐렌", "카런", "케렌", "까렌", "
 end_silence = 1.2         # 명령을 말한 뒤 이 초만큼 조용하면 말이 끝난 것으로 봄
 min_level = 0.012         # 말소리로 볼 최소 마이크 크기. 주변이 시끄러워 자꾸 반응하면 올리기
 
-[capture]
-interval = 1.5            # 몇 초마다 화면을 확인할지
-change_threshold = 3.0    # 마지막 저장 장면과 이만큼 달라지면 새 장면 (0~255 평균 차이)
-stable_threshold = 1.0    # 직전 확인 때와 이 이하로 변했으면 '멈춘 화면' (전환 중 장면 제외)
-monitor = 1               # 캡처할 모니터 번호 (1 = 주 모니터)
-mode = "window"           # "window" = 강의 중인 브라우저 창만, "monitor" = 모니터 전체
-auto_crop = true          # PDF 만들 때 계속 그대로인 부분(주소창·사이드바)은 잘라냄
-week_dedupe = true        # '강의 영상 캡처'(10초 간격)에서 바로 앞 장과 거의 같은 장면은 빼기
-# region = [0, 0, 1920, 1080]   # [left, top, width, height] 영상 영역만 캡처하고 싶을 때 주석 해제
-# 개인정보 보호: 기본은 모니터 전체가 찍히므로, 알림/메신저가 보일 수 있으면 region을 지정하세요.
+[capture]                 # 강의 영상 캡처(빠른 실행 3번, capture_lecture_week)
+change_threshold = 3.0    # 바로 앞 장과 이만큼 달라야 새 장면 (0~255 평균 차이)
+week_dedupe = true        # 바로 앞 장과 거의 같은 장면은 빼기 (false면 10초마다 전부 남김)
 
 [watch]
 mute = true               # 강의 시청(start_watch_lecture) 때 소리 끄기. 들으면서 보려면 false

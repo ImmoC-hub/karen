@@ -7,11 +7,10 @@ import threading
 import time
 from datetime import datetime
 
-from PIL import Image
 
 from ...config import Course, load_config
-from ...lms.browser import ensure_login, open_context, save_cookies
-from ...winutil import new_desktop, previous_desktop
+from ...lms.browser import LoggedOut, ensure_login, on_login_page, open_context, save_cookies
+from ...winutil import close_desktop, go_desktop, new_desktop
 from ..lms_download import _open_course
 from .panopto import click_signin, dump_debug, press_play, read_player_state, sso_login
 from .videos import Video, list_videos
@@ -30,13 +29,14 @@ _MODAL_JS = r"""() => {
 
 
 class Watcher:
-    def __init__(self, courses: Course | list[Course], week: int | None, capture: bool, mute: bool, own_desktop: bool = False):
+    def __init__(self, courses: Course | list[Course], week: int | None, mute: bool, own_desktop: bool = False):
         self.courses = [courses] if isinstance(courses, Course) else list(courses)
         self.course = self.courses[0]  # 지금 보고 있는 과목 (여러 과목이면 바뀜)
         self.week = week
-        self.capture = capture
         self.mute = mute
         self.own_desktop = own_desktop  # True면 새 가상 데스크톱에 크롬 창을 띄우고 사용자는 원래 데스크톱에 남김
+        self.desk: str | None = None  # 캐런이 만든 데스크톱 (끝나면 닫음)
+        self.logged_out = ""  # 도중에 로그인이 풀렸으면 그 보고
         self.log: list[str] = []
         self.current: str | None = None
         self.pos: tuple[float, float] | None = None  # (현재 초, 전체 초)
@@ -78,15 +78,16 @@ class Watcher:
     def _run(self) -> None:
         args = ["--autoplay-policy=no-user-gesture-required"] + (["--mute-audio"] if self.mute else [])
         multi = len(self.courses) > 1
+        home = None
         try:
             if self.own_desktop:
-                new_desktop()  # 크롬은 지금 이 새 데스크톱에서 켜진다
+                self.desk, home = new_desktop()  # 크롬은 지금 이 새 데스크톱에서 켜진다
             try:
                 ctx_cm = open_context(headless=False, args=args)
                 ctx = ctx_cm.__enter__()
             finally:
                 if self.own_desktop:
-                    previous_desktop()  # 창이 뜬 뒤엔 사용자를 원래 데스크톱으로 돌려보낸다
+                    go_desktop(home)  # 창이 뜬 뒤엔 사용자를 원래 데스크톱으로 돌려보낸다
             try:
                 page = ctx.pages[0] if ctx.pages else ctx.new_page()
                 self.attach(ctx, page)
@@ -100,7 +101,7 @@ class Watcher:
                     if self._stop.is_set():
                         return
                     self.course = c
-                    if not _open_course(page, c):
+                    if not self._open(page, c):
                         self.log.append(f"강의실에서 '{c.name}'을 못 찾았어.")
                         continue
                     todo, skipped = list_videos(page, self.week)
@@ -118,7 +119,7 @@ class Watcher:
                     if self._stop.is_set():
                         break
                     self.course = c
-                    _open_course(page, c)  # 영상마다 깨끗한 강의수강 화면에서 시작
+                    self._open(page, c)  # 영상마다 깨끗한 강의수강 화면에서 시작
                     self.current = f"{c.name + ' ' if multi else ''}{v.week}주차 {v.title}"
                     ok, why = self._watch_one(ctx, page, v)
                     self.log.append(f"{'완료' if ok else '실패'}: {self.current}{'' if ok else ' (' + why + ')'}")
@@ -131,17 +132,20 @@ class Watcher:
                         if not ids[c.name]:
                             continue
                         self.course = c
-                        _open_course(page, c)
+                        self._open(page, c)
                         left, _ = list_videos(page, self.week)
                         still = [x.title for x in left if x.row_id in ids[c.name]]
                         if still:
                             self.log.append(f"사캠에 아직 미완료로 표시된 영상: {', '.join((c.name + ' ' if multi else '') + t for t in still)}")
             finally:
                 ctx_cm.__exit__(None, None, None)
+        except LoggedOut:
+            self._report_logout("강의 시청")
         except Exception as e:
             self.log.append(f"오류: {type(e).__name__}: {e}")
         finally:
             self.current = None
+            self._close_desk()
             self.finished = True
             if self.on_end and not self._stop.is_set():  # 사용자가 멈춘 경우는 stop 쪽에서 이미 답함
                 try:
@@ -149,15 +153,54 @@ class Watcher:
                 except Exception:
                     pass
 
+    # ---- 로그인 풀림·데스크톱 정리 (캡처도 같이 씀) ----
+    def _check_login(self, page) -> None:
+        if on_login_page(page):
+            raise LoggedOut
+
+    def _open(self, page, course: Course) -> bool:
+        """과목 열기. 로그인 페이지로 쫓겨났으면 LoggedOut (다시 로그인하지 않음)."""
+        try:
+            ok = _open_course(page, course)
+        except Exception:
+            self._check_login(page)
+            raise
+        if not ok:
+            self._check_login(page)
+        return ok
+
+    def _report_logout(self, what: str) -> None:
+        where = ""
+        if self.current:
+            where = f" '{self.current}'"
+            if self.pos and self.pos[1] > 0:
+                where += f" {int(self.pos[0] // 60)}분 {int(self.pos[0] % 60)}초까지 했어."
+            else:
+                where += " 하던 중이었어."
+        self.logged_out = (f"사캠 로그인이 풀려서 {what} 멈췄어.{where} "
+                           "다른 데서 로그인했다면 그것 때문일 수 있어. 다시 시키면 로그인해서 이어 할게.")
+        self.log.append(f"로그인 풀림: {datetime.now():%H:%M:%S} 사캠이 로그인 페이지로 돌려보냄")
+
+    def _close_desk(self) -> None:
+        """끝나면(정상·오류·중지 모두) 캐런이 만든 데스크톱을 닫음."""
+        try:
+            why = close_desktop(self.desk)
+        except Exception as e:
+            why = f"{type(e).__name__}: {e}"
+        if why:
+            self.log.append(f"쓰던 데스크톱을 못 닫음: {why}")
+
     @property
     def failed(self) -> bool:
         """끝났을 때 실패로 알릴지(붉은 글씨): 로그인 실패·오류, 못 본 영상, 사캠에 미완료로 남은 영상이 있으면 True.
         '볼 영상이 없음'은 실패가 아니다."""
         bad = ("실패:", "오류:", "사이버캠퍼스 로그인 실패", "사캠에 아직 미완료", "강의실에서 ")
-        return any(x.startswith(bad) for x in self.log) or (self.total > 0 and self.done < self.total)
+        return bool(self.logged_out) or any(x.startswith(bad) for x in self.log) or (self.total > 0 and self.done < self.total)
 
     def summary(self) -> str:
         """끝났을 때 알릴 말. 음성은 첫 줄만 읽으므로 핵심을 첫 줄에."""
+        if self.logged_out:
+            return self.logged_out
         name = self.label
         if self.total == 0:
             why = self.log[-1] if self.log else "볼 영상이 없어."
@@ -170,23 +213,14 @@ class Watcher:
             head = f"{name} 강의 시청 끝. {self.total}개 중 {self.done}개 완료, 확인 좀 해 봐."  # '1/2'는 음성이 경로로 보고 건너뜀
         return "\n".join([head, *fails, *still])
 
-    def _collector(self, v: Video):
-        """영상 하나용 슬라이드 캡처기. 크롬에게 Panopto 영역 그림을 받아서 쓰므로 창이 다른 데스크톱에 있어도 된다."""
-        from ...config import ROOT
-        from ..lecture_capture import FrameCollector
-        from ..organize_files import _unique
+    def detail_doc(self) -> dict:
+        """실패했을 때 '자세히 보기': 요약 + 진행 기록 전체."""
+        from ...errors import make_doc
 
-        cfg = load_config()
-        safe = re.sub(r'[\\/:*?"<>|]+', "_", v.title).strip() or v.row_id
-        out = _unique(cfg.semester_dir / self.course.folder / f"{self.course.name}_{v.week}주차_{safe}_강의캡쳐.pdf")
-        return FrameCollector(cfg, out, ROOT / "data" / f"capture_{v.row_id}_{int(time.time())}")
-
-    def _grab(self, page, col) -> None:
-        try:
-            png = page.locator("iframe[src*='panopto']").first.screenshot(timeout=5_000)
-            col.feed(Image.open(io.BytesIO(png)).convert("RGB"))
-        except Exception:
-            pass  # 한 장 놓쳐도 다음 장면에서 다시 잡힘
+        doc = make_doc(self.summary())
+        doc["rows"].append(("h", "진행 기록", None))
+        doc["rows"] += make_doc("\n".join(self.log))["rows"][1:]
+        return doc
 
     def attach(self, ctx, page) -> None:
         """브라우저 알림창(alert/confirm) 처리기를 단다. 기본 동작은 confirm을 '취소'로 닫아 버린다."""
@@ -277,14 +311,6 @@ class Watcher:
         return reopened
 
     def _watch_one(self, ctx, page, v: Video, max_seconds: float | None = None) -> tuple[bool, str]:
-        col = self._collector(v) if self.capture else None
-        try:
-            return self._watch_loop(ctx, page, v, max_seconds, col)
-        finally:
-            if col is not None:
-                self.log.append(col.finish().text)
-
-    def _watch_loop(self, ctx, page, v: Video, max_seconds: float | None, col) -> tuple[bool, str]:
         """max_seconds를 주면 그만큼 재생이 진행됐을 때 성공으로 끝낸다(테스트용)."""
         self.pos = None
         page.locator(f"#{v.row_id} [data-act=titleDetailContents]").click(timeout=10_000)
@@ -300,6 +326,7 @@ class Watcher:
         while not self._stop.is_set():
             if time.time() > limit:
                 return False, "시간 초과"
+            self._check_login(page)  # 로그인이 풀렸으면 바로 멈추고 보고
             self._dismiss_modal(page)  # '인터넷 끊김' 같은 사캠 팝업
             # 재생하다가 멈췄거나 플레이어가 사라졌으면(끊김 등) 강의를 다시 열어 이어 본다
             stalled = time.time() - last_move > (90 if first_t is not None else 10**9)
@@ -349,8 +376,6 @@ class Watcher:
                         if how and not played_once:
                             played_once = True
                             self.log.append(f"재생 버튼 누름 ({how})")
-                elif col is not None and col.due():  # 재생 중일 때만 슬라이드 캡처
-                    self._grab(page, col)
                 if abs(t - last_t) > 0.5:  # 앞으로든 뒤로든(이어 보기·되감기) 움직였으면 멈춘 게 아님
                     last_t, last_move = t, time.time()
             else:
@@ -362,14 +387,14 @@ class Watcher:
                 elif first_t is None and time.time() - last_move > 120:  # 한 번도 재생 못 함
                     where = dump_debug(ctx)
                     return False, f"영상 플레이어가 뜨지 않음 (진단 자료: {where})"
-            self._stop.wait(min(3.0, col.interval) if col is not None else 3.0)
+            self._stop.wait(3.0)
         return False, "중지됨"
 
 
 def test_playback(course: Course, row_id: str, seconds: float = 30, mute: bool = True) -> str:
     """이미 완료한 영상 하나를 잠깐 틀어서 Panopto 로그인·재생이 되는지만 확인한다."""
     args = ["--autoplay-policy=no-user-gesture-required"] + (["--mute-audio"] if mute else [])
-    w = Watcher(course, None, capture=False, mute=mute)
+    w = Watcher(course, None, mute=mute)
     with open_context(headless=False, args=args) as ctx:
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         w.attach(ctx, page)
