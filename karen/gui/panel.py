@@ -7,7 +7,7 @@ import tkinter as tk
 from .. import quick
 from ..errors import wants_detail
 from .ime import InlineIME
-from .theme import BG, BTN, BTN_HOT, DIM, FONT, GREEN, SCREEN, TEXT, UBORDER, UTEXT
+from .theme import BG, DIM, FONT, MOODS, SCREEN, UBORDER, UTEXT
 from .winapi import (HWND_TOPMOST, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
                      _force_foreground, _work_area, setup_toolwindow, user32)
 
@@ -27,7 +27,7 @@ class PanelMixin:
         head.pack(fill="x", padx=S(10), pady=(S(7), S(5)))
         self.ptitle = tk.Label(head, fg=UBORDER, bg=BG, font=(FONT, 9, "bold"))
         self.ptitle.pack(side="left")
-        close = tk.Label(head, text="✕", fg=DIM, bg=BG, font=("Segoe UI", 9), cursor="hand2")
+        close = self.pclose = tk.Label(head, text="✕", fg=DIM, bg=BG, font=("Segoe UI", 9), cursor="hand2")
         close.pack(side="right")
         close.bind("<Button-1>", lambda e: self.close_panel())
         self.pcontent = tk.Frame(body, bg=BG)
@@ -49,12 +49,28 @@ class PanelMixin:
         user32.ShowWindow(self.phwnd, SW_HIDE)
 
     # --- 위 패널 (메인 스레드) ---
+    def _panel_theme(self) -> None:
+        """빠른 실행 목록은 상태 색을 따름. 입력창은 '나'라서 늘 파란색."""
+        m = MOODS[self.mood]
+        menu = self.mode == "menu"
+        edge = m.line if menu else UBORDER
+        self.panel.configure(bg=edge)
+        self.ptitle.configure(fg=edge)
+        for w in (self.pclose, self.phint):
+            w.configure(fg=m.dim if menu else DIM)
+        for row in self.rows.winfo_children():
+            key, name = row.winfo_children()
+            key.configure(fg=m.line, bg=m.btn)
+            name.configure(fg=m.text)
+        self.menu.configure(fg=m.text, activebackground=m.border, activeforeground=m.line)  # 오른쪽 클릭 메뉴
+
     def _sync_gate(self) -> None:
         """후킹이 Enter/Ctrl을 가로챌지: 캐런 창이 떠 있고, 확인 대기 중이 아니고, 입력창에 치는 중이 아닐 때만."""
         # 오류·자세히 보기를 띄워 둔 채 오래 있을 때(resting)는 다른 앱의 Enter/Esc를 뺏지 않는다
         self.gate.active = (self.visible and self.pending is None and self.mode != "input"
                             and not self.dfocus and not self.resting)
         self.gate.menu_open = self.mode == "menu"
+        self.gate.listening = self.state == "listening"  # Enter는 듣는 중에만 (다른 앱의 Enter를 뺏지 않게)
 
     def _place_panel(self) -> None:
         """캐런 창 바로 위에 같은 너비로 붙임 (캐런 창 높이가 바뀌면 _place가 다시 부름)."""
@@ -89,6 +105,7 @@ class PanelMixin:
         self.entry.insert(0, text)
         self.entry.icursor(len(text) if cursor is None else cursor)
         self.ptitle.configure(text="나 · 글자로 말하기")
+        self._panel_theme()
         self.phint.configure(text="Enter 보내기 · Esc 닫기")
         self._place_panel()
         user32.ShowWindow(self.phwnd, SW_SHOW)
@@ -114,16 +131,17 @@ class PanelMixin:
         for i, q in enumerate(self.menu_items, 1):
             row = tk.Frame(self.rows, bg=BG, cursor="hand2")
             row.pack(fill="x", pady=(0, S(2)))
-            key = tk.Label(row, text=str(i % 10), fg=GREEN, bg=BTN, font=("Consolas", 10, "bold"), width=2)
+            key = tk.Label(row, text=str(i % 10), font=("Consolas", 10, "bold"), width=2)  # 색은 _panel_theme
             key.pack(side="left", padx=(0, S(8)))
-            name = tk.Label(row, text=q.label + ("  ▸" if q.children else ""), fg=TEXT, bg=BG, font=(FONT, 10), anchor="w")
+            name = tk.Label(row, text=q.label + ("  ▸" if q.children else ""), bg=BG, font=(FONT, 10), anchor="w")
             name.pack(side="left", fill="x", expand=True)
             for w in (row, key, name):
                 w.bind("<Button-1>", lambda e, n=i: self._run_quick(n))
-                w.bind("<Enter>", lambda e, r=row, nm=name: (r.configure(bg=BTN_HOT), nm.configure(bg=BTN_HOT)))
+                w.bind("<Enter>", lambda e, r=row, nm=name: [x.configure(bg=MOODS[self.mood].border) for x in (r, nm)])
                 w.bind("<Leave>", lambda e, r=row, nm=name: (r.configure(bg=BG), nm.configure(bg=BG)))
         self.rows.pack(fill="x", padx=S(10))
         self.ptitle.configure(text=title)
+        self._panel_theme()
         self.phint.configure(text="Ctrl 누른 채로 번호 · Esc 닫기" if items is None else "번호 누르기 · Esc 닫기")
         self._place_panel()
         user32.ShowWindow(self.phwnd, SW_SHOWNOACTIVATE)  # 목록은 포커스를 안 뺏음 (번호는 후킹으로 받음)
@@ -184,7 +202,8 @@ class PanelMixin:
 
     def _on_key(self, kind: str, v) -> None:
         if kind == "enter":
-            self.open_input()
+            if self.state == "listening":  # 큐에서 기다리는 사이 녹음이 끝났으면 무시
+                self.open_input()
         elif kind == "ctrl_down":
             self.root.after(350, self._ctrl_hold)
         elif kind == "ctrl_tap":  # 듣는 중에 Ctrl 딸깍 = 말 끝 (바로 받아쓰기 시작)

@@ -44,6 +44,7 @@ class FaceMixin:
         self.face.itemconfigure("frame", outline=MOODS[mood].border)
         self._relayout()  # 글씨·말풍선·버튼 색
         self._detail_theme()
+        self._panel_theme()
         self.on_mood(mood)
 
     def _draw(self) -> None:
