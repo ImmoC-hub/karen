@@ -2,8 +2,9 @@
 
 과목마다
 - 자료실 + 과제란의 첨부파일 중 아직 과목 폴더에 없는 것을 내려받는다. 이름이 같아도 크기가 다르면 그 자리에서
-  갱신한다(이전 파일은 '이름 (이전 날짜)'로 남김). 넣을 곳은 organize_files.dest_dir 규칙(실습 하위폴더·주차 폴더 포함).
+  덮어쓴다(사캠 쪽이 바뀐 경우만. 내가 필기해서 크기가 달라진 파일은 그대로 둠). 넣을 곳은 organize_files.dest_dir 규칙(실습 하위폴더·주차 폴더 포함).
   목록은 사캠 화면이 부르는 API 응답(JSON)을 엿들어 읽고, 파일은 그 경로(/file/...)를 로그인 세션으로 직접 받는다.
+- 첨부를 다 가지고 있는데 사캠에 '미완료'로 남은 [자료] 항목은 완료로 바꾼다.
 - 새 과제(아직 마감 전, 처음 보는 것)는 노션 '할 일 목록' DB에 올린다.
 - 새 공지는 요약해서, 새 영상은 제목만 보고한다. 자세한 내용(링크 포함)은 HTML 보고서로 남긴다.
 - 접속·다운로드 실패(네트워크 등)는 따로 모아 보고한다.
@@ -25,12 +26,14 @@ from pathlib import Path
 from ..config import ROOT, Config, Course, load_config
 from ..lms.browser import BASE, ensure_login, on_login_page, open_context
 from ..registry import ToolResult, tool
-from .local_files import LocalFiles, backup
+from .local_files import LocalFiles, write_over
 from .organize_files import dest_dir
 
 SEEN = ROOT / "data" / "lms_seen.json"
 REPORTS = ROOT / "data" / "reports"
+REPORT_DAYS = 7  # 보고서를 남겨 두는 날수
 PROFILE = "check"
+COMPLETE_TRIES = 3  # 사캠이 완료로 안 바꿔 주는 [자료]를 다시 시도하는 횟수
 
 
 def _norm(s: str) -> str:
@@ -61,11 +64,13 @@ class Found:
     course: Course
     downloaded: list[tuple[str, Path]] = field(default_factory=list)  # (어디서, 저장경로)
     updated: set[Path] = field(default_factory=set)  # downloaded 중 크기가 달라 갱신한 것
+    completed: list[str] = field(default_factory=list)  # 사캠에서 완료로 바꾼 [자료] 제목
+    notes: list[str] = field(default_factory=list)  # 실패는 아니지만 끝나고 알릴 것 (기간이 지나 완료로 못 바꾼 자료 등)
     tasks: list[dict] = field(default_factory=list)  # 새 과제 (노션 결과 포함)
     notices: list[dict] = field(default_factory=list)  # 새 공지 (요약 포함)
     videos: list[dict] = field(default_factory=list)  # 새 영상
     unwatched: int = 0  # 지금 봐야 할(출석 반영·기간 안·미완료) 영상 수
-    errors: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)  # 진짜 오류만 (네트워크·시간초과·로그인 풀림·저장 불가 등)
 
 
 def _load_seen() -> dict:
@@ -89,6 +94,26 @@ def _grab(page, match, action, timeout: float = 20_000):
         action()
     data = info.value.json()
     return (data or {}).get("body") or {}
+
+
+def _prune_reports() -> None:
+    """REPORT_DAYS일이 지난 사캠 확인 보고서를 지운다 (다른 파일은 건드리지 않음)."""
+    old = time.time() - REPORT_DAYS * 86400
+    for p in REPORTS.glob("사캠확인_*.html"):
+        try:
+            if p.stat().st_mtime < old:
+                p.unlink()
+        except OSError:
+            pass  # 열려 있는 등 → 다음 확인 때 다시
+
+
+def _period_end(text: str) -> str:
+    """강의수강 행의 '26-09-29 00:00 ~ 26-10-05 23:59'에서 끝 시각(ISO). 못 읽으면 ''."""
+    m = re.search(r"~\s*(\d\d-\d\d-\d\d \d\d:\d\d)", text or "")
+    try:
+        return datetime.strptime(m.group(1), "%y-%m-%d %H:%M").isoformat() if m else ""
+    except ValueError:
+        return ""
 
 
 def _menu(page, path: str):
@@ -131,6 +156,10 @@ class Checker:
         first_run = not seen
         for k in ("files", "tasks", "notices", "videos"):
             seen.setdefault(k, [])
+        seen.setdefault("sizes", {})  # '과목|파일명' → 마지막으로 받았을(같았을) 때의 사캠 크기들
+        # 완료로 바꾸려 했지만 사캠이 안 바꿔 준 [자료]: '과목|행 id' → {학습기간 끝, 시도 횟수}
+        if not isinstance(seen.get("complete_tried"), dict):  # 예전 형식(목록)은 버리고 다시 시도
+            seen["complete_tried"] = {}
         try:
             with open_context(headless=True, profile=PROFILE) as ctx:
                 page = ctx.pages[0] if ctx.pages else ctx.new_page()
@@ -186,12 +215,14 @@ class Checker:
         have = LocalFiles(cdir)
 
         ctx = dict(cdir=cdir, have=have, seen=seen, first_run=first_run, now=datetime.now())
+        self._undone: list[tuple[str, str, str]] = []  # 미완료 [자료] (행 id, 제목, 학습기간 끝 또는 "")
         self._pending: list[tuple[dict, str, dict]] = []  # (첨부, 어디서, dest_dir 인자) — 자료실·과제를 다 모은 뒤 받는다
         self._section(f, "영상 목록", lambda: self._videos(page, c, f, **ctx))
         self._section(f, "자료실", lambda: self._archive(page, c, f, **ctx))
         self._section(f, "과제", lambda: self._tasks(page, c, f, **ctx))
-        self._section(f, "자료 받기", lambda: self._fetch_all(page, c, f, have))
+        self._section(f, "자료 받기", lambda: self._fetch_all(page, c, f, have, seen))
         self._section(f, "공지", lambda: self._notices(page, c, f, **ctx))
+        self._section(f, "자료 완료 처리", lambda: self._complete(page, c, f, have, seen))
 
     def _videos(self, page, c: Course, f: Found, cdir: Path, have: LocalFiles, seen: dict, first_run: bool, now: datetime) -> None:
         from .lecture_watch.videos import list_videos
@@ -204,6 +235,8 @@ class Checker:
             text: r.innerText.replace(/\s+/g, ' ')}))""")
         todo, _ = list_videos(page)
         f.unwatched = len(todo)
+        self._undone = [(r["id"], r["title"], _period_end(r["text"])) for r in rows
+                        if r["badge"] == "자료" and r["id"] and r["state"] != "F"]
         for r in rows:
             if r["badge"] != "동영상" or not r["id"]:
                 continue
@@ -312,7 +345,7 @@ class Checker:
             return lambda: more.first.click(timeout=10_000)
         return None
 
-    def _fetch_all(self, page, c: Course, f: Found, have: LocalFiles) -> None:
+    def _fetch_all(self, page, c: Course, f: Found, have: LocalFiles, seen: dict) -> None:
         self.now_doing = f"{c.name} 자료 받기"
         sizes: dict[str, set[int]] = {}  # 같은 이름 첨부가 여러 개(과제마다 같은 양식)일 수 있어 크기를 모아 둔다
         for a, _, _ in self._pending:
@@ -324,32 +357,110 @@ class Checker:
             name = a.get("file_name")
             if name and name not in done:  # 같은 이름은 한 번만 (두 번 받으면 서로 덮어씀)
                 done.add(name)
-                self._fetch(page, c, f, have, a, where, sizes.get(name, set()), **kw)
+                self._fetch(page, c, f, have, a, where, sizes.get(name, set()), seen["sizes"], **kw)
 
-    def _fetch(self, page, c: Course, f: Found, have: LocalFiles, a: dict, where: str, sizes: set[int],
+    def _fetch(self, page, c: Course, f: Found, have: LocalFiles, a: dict, where: str, sizes: set[int], known: dict,
                hint: str = "", week: int | None = None, default: str | None = None) -> None:
-        """첨부 하나: 없으면 규칙대로 넣을 곳에 받고, 이름이 같은데 크기가 다르면 그 자리에서 갱신."""
+        """첨부 하나: 없으면 규칙대로 넣을 곳에 받고, 이름이 같은데 크기가 다르면(사캠 쪽이 바뀌었으면) 덮어쓴다."""
         name, path = a.get("file_name"), a.get("save_name")
         if not name or not path:
             return
+        key, remote = f"{c.name}|{name}", sorted(sizes)
         state, old = have.check(name, sizes)
         if state == "same":
+            known[key] = remote
             return
+        if state != "new" and known.get(key) == remote:
+            return  # 사캠 파일은 그대로 → 내 파일이 필기 등으로 바뀐 것이니 건드리지 않음
         if state == "ambiguous":
             msg = f"'{name}'이(가) 사캠에서 바뀐 것 같은데 같은 이름 파일이 여러 군데 있어서 안 바꿨어."
-            if msg not in f.errors:
-                f.errors.append(msg)
+            if msg not in f.notes:
+                f.notes.append(msg)
             return
         if state == "changed":
-            bak = backup(old)
-            if self._download(page, path, old, f, f"갱신 · {where}"):
+            if self._download(page, path, old, f, f"덮어씀 · {where}"):
                 f.updated.add(old)
-            else:
-                bak.rename(old)  # 받기 실패 → 이전 파일 되돌림
+                known[key] = remote
             return
         dest = dest_dir(self.cfg, c, name, hint=hint, week=week, default=default) / name
         if self._download(page, path, dest, f, where):
             have.add(dest)
+            known[key] = remote
+
+    def _complete(self, page, c: Course, f: Found, have: LocalFiles, seen: dict) -> None:
+        """사캠은 글 안에서 첨부를 받고 '학습종료'로 닫아야 완료로 친다. 파일은 이미 있으니 받은 것은 버린다."""
+        from .lms_download import Item, _close_item, _open_course, _open_item
+
+        tried = seen["complete_tried"]
+
+        def tries(row_id: str, end: str) -> int:
+            """지금 학습기간으로 시도해 본 횟수 (교수님이 기간을 바꾸면 처음부터 다시 센다)."""
+            t = tried.get(f"{c.name}|{row_id}") or {}
+            return t.get("n", 0) if t.get("end") == end else 0
+
+        todo = [(i, t, end) for i, t, end in self._undone if tries(i, end) < COMPLETE_TRIES]
+        if not todo:
+            return
+        self.now_doing = f"{c.name} 자료 완료 처리"
+        ready = False  # 강의수강 화면이 열려 있는지 (앞 항목이 실패했으면 다시 연다)
+        for row_id, title, end in todo:
+            if self._stop.is_set():
+                return
+            if not ready and not _open_course(page, c):
+                raise RuntimeError("강의수강 화면을 못 열었어")
+            ready = False
+            try:
+                fr = _open_item(page, Item(row_id, 0, title))
+                links = fr.locator("a[data-act=downloadFile]")
+                try:  # 첨부 링크는 화면보다 늦게 그려질 수 있다
+                    links.first.wait_for(state="attached", timeout=3_000)
+                    page.wait_for_timeout(500)
+                except Exception:
+                    if on_login_page(page):
+                        raise
+                names = [links.nth(k).inner_text().strip() for k in range(links.count())]
+                if any(n not in have for n in names):  # 아직 못 받은 첨부가 있으면 완료로 바꾸지 않음
+                    _close_item(page)
+                    ready = True
+                    continue
+                for k in range(len(names)):
+                    with page.expect_download(timeout=120_000) as dl:
+                        links.nth(k).click()
+                    dl.value.path()  # 끝까지 받아질 때까지 기다림
+                    dl.value.delete()
+                _close_item(page)
+                if self._is_done(page, c, row_id):
+                    f.completed.append(title)
+                    tried.pop(f"{c.name}|{row_id}", None)
+                else:
+                    n = tries(row_id, end) + 1
+                    tried[f"{c.name}|{row_id}"] = {"end": end, "n": n}
+                    if not names:
+                        if n == 1:
+                            f.notes.append(f"'{title}' 받을 첨부가 안 보여서 완료로 못 바꿨어.")
+                    elif end and datetime.fromisoformat(end) < datetime.now():  # 어쩔 수 없는 것 → 처음 한 번만 알림
+                        if n == 1:
+                            f.notes.append(f"'{title}' 학습기간({end[5:10].replace('-', '/')}까지)이 지나 완료로 못 바꿨어.")
+                    elif n == 1:
+                        f.notes.append(f"'{title}' 파일은 있는데 사캠에서 완료로 안 바뀌었어.")
+                ready = True
+            except Exception as e:
+                f.errors.append(f"'{title}' 완료 처리 실패 ({type(e).__name__})")
+
+    def _is_done(self, page, c: Course, row_id: str) -> bool:
+        """항목이 완료로 바뀌었는지. 화면 갱신이 늦을 수 있어, 안 바뀌었으면 강의실을 다시 열어 한 번 더 본다."""
+        from .lms_download import _open_course
+
+        done = page.locator(f"[id='{row_id}'][data-state='F']")
+        try:
+            done.wait_for(state="attached", timeout=8_000)
+            return True
+        except Exception:
+            if on_login_page(page):
+                raise
+        if not _open_course(page, c):
+            raise RuntimeError("강의수강 화면을 못 열었어")
+        return done.count() > 0
 
     def _download(self, page, path: str, dest: Path, f: Found, where: str) -> bool:
         url = f"{BASE}/file{path}"
@@ -359,10 +470,13 @@ class Checker:
             if not r.ok or "text/html" in ctype:
                 f.errors.append(f"'{dest.name}' 받기 실패 (HTTP {r.status})")
                 return False
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(r.body())
+            body = r.body()
+            write_over(dest, lambda tmp: tmp.write_bytes(body))
             f.downloaded.append((where, dest))
             return True
+        except PermissionError:
+            f.errors.append(f"'{dest.name}' 파일이 열려 있어서 저장을 못 했어. 닫고 다시 확인시켜 줘.")
+            return False
         except Exception as e:
             kind = "네트워크 문제" if _is_network(e) else type(e).__name__
             f.errors.append(f"'{dest.name}' 받기 실패 ({kind})")
@@ -420,13 +534,19 @@ class Checker:
         parts = []
         if nd:
             nu = sum(len(r.updated) for r in R)
-            parts.append(f"자료 {nd}개 받음" + (f"(갱신 {nu}개)" if nu else ""))
+            parts.append(f"자료 {nd}개 받음" + (f"(덮어씀 {nu}개)" if nu else ""))
+        nc = sum(len(r.completed) for r in R)
+        if nc:
+            parts.append(f"자료 {nc}개 완료 처리")
         if nt:
             parts.append(f"새 과제 {nt}개")
         if nn:
             parts.append(f"새 공지 {nn}개")
         if nv:
             parts.append(f"새 영상 {nv}개")
+        na = sum(len(r.notes) for r in R)
+        if na:
+            parts.append(f"알림 {na}개")
         head = "사캠 확인 끝: " + (", ".join(parts) if parts else "새로운 건 없어") + "."
         if uw:
             head += f" 볼 영상 {uw}개 남았어."
@@ -442,7 +562,13 @@ class Checker:
                 lines.append(f"• [영상] {r.course.name} {v['week']}주차 {v['title']}")
         for r in R:
             for where, p in r.downloaded:
-                lines.append(f"• [자료{' 갱신' if p in r.updated else ''}] {r.course.name} {p.name}")
+                lines.append(f"• [자료{' 덮어씀' if p in r.updated else ''}] {r.course.name} {p.name}")
+        for r in R:
+            for t in r.completed:
+                lines.append(f"• [완료 처리] {r.course.name} {t}")
+        for r in R:
+            for t in r.notes:
+                lines.append(f"• [알림] {r.course.name}: {t}")
         for r in R:
             for e in r.errors:
                 lines.append(f"• [실패] {r.course.name}: {e}")
@@ -481,9 +607,11 @@ class Checker:
         block("받은 자료", [
             [("p", f"{r.course.name} · {p.name}", str(p)), ("dim", f"{w} → 폴더 열기", str(p.parent))]
             for r in R for w, p in r.downloaded])
+        block("완료 처리한 자료", [[("p", f"{r.course.name} · {t}", None)] for r in R for t in r.completed])
+        block("알림", [[("p", f"{r.course.name} · {t}", None)] for r in R for t in r.notes])
         block("볼 영상 (출석 반영·기간 안·미완료)", [
             [("p", f"{r.course.name} {r.unwatched}개", None)] for r in R if r.unwatched])
-        quiet = [r.course.name for r in R if not (r.errors or r.tasks or r.notices or r.videos or r.downloaded)]
+        quiet = [r.course.name for r in R if not (r.errors or r.tasks or r.notices or r.videos or r.downloaded or r.completed or r.notes)]
         if quiet:
             rows.append(("dim", "새 소식 없음: " + ", ".join(quiet), None))
         return {"title": "사캠 확인 자세히 보기", "rows": rows}
@@ -521,9 +649,11 @@ class Checker:
             f"<li><b>{e(r.course.name)}</b> <a href='{e(p.as_uri())}'>{e(p.name)}</a> "
             f"<span class=d>{e(w)} → <a href='{e(p.parent.as_uri())}'>폴더 열기</a></span></li>"
             for r in R for w, p in r.downloaded])
+        block("완료 처리한 자료", [f"<li><b>{e(r.course.name)}</b> {e(t)}</li>" for r in R for t in r.completed])
+        block("알림", [f"<li><b>{e(r.course.name)}</b> {e(t)}</li>" for r in R for t in r.notes])
         block("볼 영상 (출석 반영·기간 안·미완료)", [
             f"<li><b>{e(r.course.name)}</b> {r.unwatched}개</li>" for r in R if r.unwatched])
-        quiet = [r.course.name for r in R if not (r.errors or r.tasks or r.notices or r.videos or r.downloaded)]
+        quiet = [r.course.name for r in R if not (r.errors or r.tasks or r.notices or r.videos or r.downloaded or r.completed or r.notes)]
         if quiet:
             sec.append(f"<p class=d>새 소식 없음: {e(', '.join(quiet))}</p>")
         out.write_text(f"""<!doctype html><html lang=ko><meta charset=utf-8>
@@ -538,6 +668,7 @@ a{{color:#7cc7ff}} .d{{color:#8aa892;font-size:13px}} .err{{color:#ff8080}} p.no
 {''.join(sec) or '<p>새로운 건 없어.</p>'}
 <p class=note>공지 링크는 사캠에서 그 과목 강의실이 열려 있어야 바로 보여 (아니면 사캠 홈으로 갈 수 있어).</p>
 </html>""", encoding="utf-8")
+        _prune_reports()
         return out
 
 

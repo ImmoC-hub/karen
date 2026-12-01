@@ -1,8 +1,8 @@
 """사이버캠퍼스(dcs-learning.cnu.ac.kr) '강의수강'의 주차별 [자료] 첨부파일을 과목 폴더로 내려받는다.
 
 규칙 기반 브라우저 자동화(Playwright). 로그인은 `python -m karen.lms login`으로 미리 해둔 세션을 쓴다.
-이미 과목 폴더 어딘가에 같은 이름·같은 크기의 파일이 있으면 건너뛴다. 이름이 같고 크기가 다르면 그 자리에서 갱신한다
-(이전 파일은 '이름 (이전 날짜)'로 남김). 새 파일을 넣을 곳은 organize_files.dest_dir 규칙.
+이미 과목 폴더 어딘가에 같은 이름·같은 크기의 파일이 있으면 건너뛴다. 이름이 같고 크기가 다르면 그 자리에 덮어쓴다.
+새 파일을 넣을 곳은 organize_files.dest_dir 규칙.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pathlib import Path
 from ..config import ROOT, Config, Course, load_config
 from ..lms.browser import BASE, ensure_login, open_context
 from ..registry import ToolResult, tool
-from .local_files import LocalFiles, backup
+from .local_files import LocalFiles, write_over
 from .organize_files import dest_dir, resolve_course, resolve_course_smart
 
 
@@ -196,7 +196,7 @@ def _format(cfg: Config, results: list[CourseRes], dry_run: bool, multi: bool) -
     for r in results:
         head = f"{r.course.name} " if multi else ""
         for item, name, dest in r.planned:
-            tag = " (크기가 달라 갱신, 이전 파일은 백업)" if name in r.updated else ""
+            tag = " (크기가 달라 덮어씀)" if name in r.updated else ""
             lines.append(f"  [{head}{item.week}주차 {item.title}] {name}  ->  {dest.parent.relative_to(cfg.lectures_root)}{tag}")
     if multi:
         empty = [r.course.name for r in results if not r.planned and not r.note]
@@ -289,16 +289,9 @@ def _run_course(
             if state == "changed":
                 res.updated.add(name)
             if not dry_run:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                bak = backup(dest) if state == "changed" else None
-                try:
-                    with page.expect_download(timeout=120_000) as dl:
-                        links.nth(k).click()
-                    dl.value.save_as(str(dest))
-                except Exception:
-                    if bak is not None and not dest.exists():
-                        bak.rename(dest)  # 받기 실패 → 이전 파일 되돌림
-                    raise
+                with page.expect_download(timeout=120_000) as dl:
+                    links.nth(k).click()
+                write_over(dest, lambda tmp: dl.value.save_as(str(tmp)))
                 have.add(dest)
             res.planned.append((item, name, dest))
         cache[ck] = sizes
