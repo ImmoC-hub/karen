@@ -388,7 +388,7 @@ def capture_lecture_week(course: str, week: int) -> ToolResult:
     try:
         week = int(week)
     except (TypeError, ValueError):
-        return ToolResult("몇 주차인지 숫자로 말해 줘. 예: '컴구 13주차 캡처'", ok=False)
+        return ToolResult("몇 주차인지 숫자로 말해 줘. 예: '컴구 13주차 캡처'", ask=True)
     if get_credentials() is None:
         return ToolResult("사캠 계정이 저장 안 돼 있어. 터미널에서 `python -m karen.lms setpw` 먼저 해 줘.", ok=False)
     _active = w = WeekCapturer(c, week)

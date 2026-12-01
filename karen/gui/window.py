@@ -37,6 +37,9 @@ from .theme import (BG, BTN_HOT, ERR, KEY, FONT, GREEN, MOODS, SCAN, SCREEN, STA
 from .winapi import HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, _work_area, setup_toolwindow, user32
 
 
+SHOWN = 400  # 말풍선에 넣는 대답 한 번의 글자 수 (전체는 자세히 보기로)
+
+
 class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
     def __init__(self, hide_after: float = 15.0, on_command=None, on_stop=None, is_busy=None,
                  on_mood=None):
@@ -65,7 +68,7 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
         self.err_serial = 0  # 실패가 생길 때마다 +1
         self.doc: dict | None = None  # 끝난 작업의 자세히 보기 (사캠 확인 결과)
         self.resting = False  # 확인할 것이 남아 떠 있기만 한 상태 (키를 가로채지 않음)
-        self.lines: list[str] = []
+        self.lines: list[str] = []  # 캐런이 한 말 (전체. 말풍선에는 SHOWN자까지만)
         self.link = ""  # 말풍선을 누르면 열 파일 (캡처 PDF)
         self.t0 = time.time()
         self._fade_id = 0
@@ -198,9 +201,18 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
         elif kind == "say":
             shown = [ln for ln in str(v).splitlines() if ln.strip() and not ln.lstrip().startswith("→")]
             if shown:
-                self.lines = (self.lines + ["\n".join(shown)[:400]])[-3:]
+                self.lines = (self.lines + ["\n".join(shown)])[-3:]
                 self.show()
                 self.hide_at = max(self.hide_at, now + max(self.hide_after, len(shown[0]) * 0.15 + 4))
+        elif kind == "notice":  # 마감 알림: 소리 없이 글자로만, 키도 가로채지 않음
+            fresh = not self.visible
+            if fresh:  # 지난 대화는 치우고 작은 창으로
+                self.full = False
+                self.heard_text, self.lines, self.link, self.doc = "", [], "", None
+            self.lines = (self.lines + [str(v)])[-3:]
+            self.show()
+            self.hide_at = max(self.hide_at, now + 60)
+            self.resting = fresh or self.resting
         elif kind == "link":  # 끝난 작업의 PDF 경로 → 말풍선을 누르면 열림
             self.link = str(v or "")
             self.show()
@@ -221,14 +233,48 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
     def current_doc(self) -> dict | None:
         """자세히 보기에 넣을 문서: 확인 안 한 오류(최근 것부터), 없으면 끝난 작업의 결과."""
         if not self.errors:
-            return self.doc
+            return self.doc or (self._reply_doc() if self._reply_cut() else None)
         docs = [d for _, d in reversed(self.errors)]
+        if self._reply_cut():  # 오류와 함께 뜬 긴 대답도 볼 수 있게
+            docs.append(self._reply_doc())
         if len(docs) == 1:
             return docs[0]
         rows: list = []
         for d in docs:
             rows += [("h", d["title"], None), *d["rows"]]
-        return {"title": f"오류 {len(docs)}개 자세히 보기", "rows": rows}
+        return {"title": f"오류 {len(self.errors)}개 자세히 보기", "rows": rows}
+
+    def _reply_shown(self) -> str:
+        return "\n".join(ln if len(ln) <= SHOWN else ln[:SHOWN].rstrip() + "…" for ln in self.lines)
+
+    def _bubble_size(self) -> tuple[tuple, int, int]:
+        """말풍선의 (글꼴, 글 너비, 글 높이 한도)."""
+        S, full = self.px, self.full
+        pad = S(9)
+        wrap = (int(self.W * 0.36) if full else self.W - S(28)) - 2 * pad
+        return (FONT, 14 if full else 10), wrap, (int(self.fh * 0.3) if full else S(170)) - 2 * pad
+
+    def _reply_cut(self) -> bool:
+        """대답이 길어 말풍선에서 잘리는지 (잘리면 '자세히 보기'를 붙임)."""
+        if not self.lines:
+            return False
+        if any(len(ln) > SHOWN for ln in self.lines):
+            return True
+        font, wrap, budget = self._bubble_size()
+        c, gap = self.face if self.full else self.top, self.px(4)
+        used = self._measure(c, self._reply_shown(), font, wrap)[1]
+        extra = [self.error_text] if self.error_text else []
+        # 다른 이유로 붙는 줄(오류·사캠 결과·PDF)이 차지하는 자리도 뺌
+        if self.errors or self.doc:
+            extra.append("▶ 자세히 보기")
+        if self.link:
+            extra.append("▶ 눌러서 PDF 열기")
+        return used + sum(self._measure(c, x, font, wrap)[1] + gap for x in extra) > budget
+
+    def _reply_doc(self) -> dict:
+        """캐런이 한 말 전체를 담은 자세히 보기 문서."""
+        rows = [("p", ln.rstrip(), None) for text in self.lines for ln in text.splitlines() if ln.strip()]
+        return {"title": "대답 자세히 보기", "rows": rows}
 
     def ack_errors(self) -> None:
         """오류를 확인함 → 빨강 끔."""
@@ -312,10 +358,9 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
         """말풍선 하나. items=[(글, 글자색[, 누르면 쓸 태그])]. side 'l'(캐런)/'r'(나). y=풍선 위쪽 끝.
         꼬리는 아래(캐런 쪽)를 가리킴. 꼬리 끝의 y를 돌려줌."""
         S, full = self.px, self.full
-        font, pad, gap, tail = (FONT, 14 if full else 10), S(9), S(4), S(10)
+        font, wrap, budget = self._bubble_size()
+        pad, gap, tail = S(9), S(4), S(10)
         margin = int(self.W * 0.2) if full else S(12)
-        wrap = (int(self.W * 0.36) if full else self.W - S(28)) - 2 * pad
-        budget = (int(self.fh * 0.3) if full else S(170)) - 2 * pad
         texts, h, w = [], 0, 0
         links = [it for it in items if len(it) > 2]
         for it in items:
@@ -376,7 +421,7 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
             self._bubble(t, [(self.heard_text, UTEXT)], UBORDER, "r", int(self.fh * 0.7))
         elif self.heard_text:
             y = self._bubble(t, [(self.heard_text, UTEXT)], UBORDER, "r", y) + S(2)
-        items: list[tuple] = [("\n".join(self.lines), m.line)] if self.lines else []
+        items: list[tuple] = [(self._reply_shown(), m.line)] if self.lines else []
         if self.error_text:
             items.append((self.error_text, ERR))
         acts = []

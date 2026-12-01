@@ -19,6 +19,19 @@ BROWSERS = ("chrome.exe", "msedge.exe", "whale.exe", "firefox.exe", "brave.exe",
 LECTURE_HINTS = ("panopto", "파놉토", "사이버캠퍼스", "dcs-learning", "강의", "lecture")
 
 
+def idle_seconds() -> float:
+    """키보드·마우스를 마지막으로 쓴 뒤 지난 시간(초)."""
+    import ctypes
+
+    class LASTINPUT(ctypes.Structure):
+        _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+    info = LASTINPUT(ctypes.sizeof(LASTINPUT), 0)
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+        return 0.0
+    return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000
+
+
 def dpi_aware() -> None:
     """화면 배율(125% 등)에서도 창 좌표와 캡처 픽셀이 일치하도록."""
     try:

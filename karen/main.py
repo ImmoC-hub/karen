@@ -7,7 +7,7 @@ import threading
 import time
 import traceback
 
-from . import convo, errors, history, io, registry, skills, tools  # noqa: F401  (tools import = 도구 등록)
+from . import ask, convo, errors, history, io, registry, remind, skills, tools  # noqa: F401  (tools import = 도구 등록)
 from .config import load_config
 from .registry import ToolResult
 from .router import make_router
@@ -25,8 +25,11 @@ def _exec(tool, call, **extra) -> ToolResult:
 def _done(call, res: ToolResult, t0: float) -> None:
     """결과를 작업 이력에 남기고 보여준다. 실패면 붉은 글씨(io.error)."""
     history.record(call.name, call.args, res.ok, res.text, time.time() - t0)
-    convo.add("assistant", f"[{call.name} {'완료' if res.ok else '실패'}] {res.text.splitlines()[0] if res.text else ''}")
-    if res.ok:
+    convo.add("assistant", f"[{call.name} {'되물음' if res.ask else '완료' if res.ok else '실패'}] {res.text.splitlines()[0] if res.text else ''}")
+    if isinstance(res.ask, ask.Question):
+        if ask.push(res.ask, call):  # 앞에 되물은 게 있으면 그 답을 받은 뒤에 물음
+            io.say(res.text)
+    elif res.ok:
         io.say(res.text)
     else:
         io.error(res.text, res.exc)
@@ -63,6 +66,34 @@ def run_calls(calls) -> None:
         _done(call, _exec(tool, call), t0)
 
 
+def answer(text: str) -> bool:
+    """되물은 게 있고 이 말이 그 답이면 처리하고 True. 답이 아니면 되물은 건 잊고 False (새 명령)."""
+    q = ask.current()
+    if q is None:
+        return False
+    got = ask.answer(q, text)
+    if got is None:
+        ask.clear()
+        return False
+    if got == "cancel":
+        ask.clear()
+        convo.add("assistant", f"[{q.call.name} 취소됨]")
+        io.say("알았어, 그대로 둘게.")
+    elif got in ("range", "both"):
+        head = "한 번에 하나만 골라 줘." if got == "both" else f"{len(q.options)}번까지밖에 없는데?"
+        ask.replace(q)  # 기다리는 시간을 다시 셈
+        io.say(head + "\n" + "\n".join(q.text.splitlines()[1:]))
+    elif isinstance(got, list):
+        ask.replace(q.again(got))
+        io.say(ask.current().text)
+    else:
+        nxt = ask.done()
+        run_calls([type(q.call)(q.call.name, {**q.call.args, **q.options[got]})])
+        if nxt:
+            io.say(nxt.text)
+    return True
+
+
 def handle(router, text: str) -> None:
     context = convo.context_text()  # 이번 말을 넣기 전의 최근 대화 (라우터 참고용)
     convo.add("user", text)
@@ -70,12 +101,16 @@ def handle(router, text: str) -> None:
 
     fast = quick.match_text(text)  # 0) '컴구 13주차 캡처' 같은 정해진 꼴: LLM 안 거침
     if fast:
+        ask.clear()
         run_calls(fast)
         return
     sk = skills.match_trigger(text)  # 1) 로컬 트리거: LLM 안 거침
     if sk is not None:
+        ask.clear()
         io.say(f"'{sk.name}' 시작할게. ⚡ {len(sk.steps)}단계")
         run_calls(sk.steps)
+        return
+    if answer(text):  # '어느 거?'에 대한 답
         return
     result = router.route(text, context)  # 2) 작업이면 LLM이 도구 선택 (도구 묶음이면 2단계)
     if result.calls:
@@ -112,6 +147,7 @@ def loop(router, hint: str = "") -> None:
         if text:
             try:
                 if isinstance(text, list):  # 빠른 실행: LLM 없이 바로
+                    ask.clear()
                     run_calls(text)
                 else:
                     handle(router, text)
@@ -199,6 +235,10 @@ def gui_main(cfg, args) -> None:
             return True
         return False
 
+    def notice(text: str) -> None:  # 마감 알림: 소리 없이 창에만
+        io._log(text)
+        gui.post("notice", text)
+
     def worker() -> None:
         try:
             from .voice import VoiceInput
@@ -208,6 +248,7 @@ def gui_main(cfg, args) -> None:
             voice = ctx["voice"] = VoiceInput(cfg, wake=not args.no_wake, inbox=inbox, on_toggle=toggle_off,
                                                 on_text=open_detail)
             io.listen = voice.listen
+            remind.start(cfg, notice, lambda: gui.state == "idle" and not gui.pending and winutil.idle_seconds() < 60)
             router = make_router(cfg, args.backend)
             loop(router)
         except Exception as e:

@@ -17,7 +17,7 @@ from ..registry import ToolResult, tool
 def remember(fact: str) -> ToolResult:
     fact = (fact or "").strip()
     if not fact:
-        return ToolResult("뭘 기억하라는 건지 모르겠어. 다시 말해 줘.", ok=False)
+        return ToolResult("뭘 기억하라는 건지 모르겠어. 다시 말해 줘.", ask=True)
     if profile.add_fact(fact):
         return ToolResult(f"알았어, 기억해 둘게. ({fact})", changed=True)
     return ToolResult("그거 이미 알고 있거든.")

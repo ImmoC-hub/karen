@@ -67,6 +67,11 @@ Homework = ["homework", "과제", "hw"]
 # 과목: folder는 학기 폴더 아래 상대경로, aliases는 파일명/음성 인식 결과 매칭용
 # subdir_rules: 파일명(확장자 제외)에 맞는 정규식이 있으면 그 하위폴더 (위 키워드보다 먼저).
 # 고른 폴더 안에 이름이 파일명에 들어 있는 폴더(Practice/ShellLab 등)가 있으면 그 안으로, 거기에 'N주차' 폴더가 있으면 그 안으로.
+[remind]  # 마감 알림 (노션 할 일, 창에 글자로만)
+enabled = true
+hours = 24       # 마감 몇 시간 전부터 (전날 아침 9시가 더 이르면 그때부터)
+every_min = 10   # 몇 분마다 확인
+
 [[courses]]
 name = "객체지향설계"
 folder = "객체지향설계"

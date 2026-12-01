@@ -10,6 +10,7 @@ import difflib
 import re
 
 from .. import notion
+from ..ask import Question
 from ..registry import ToolResult, group, tool
 
 STATUSES = ("할 일", "진행 중", "완료")
@@ -208,18 +209,129 @@ def match_tasks(query: str, tasks: list[dict]) -> list[dict]:
     return [t for s, t in scored if s >= best - 0.05]
 
 
-def _pick(query: str, include_done: bool) -> tuple[dict | None, ToolResult | None]:
+# 할 일을 가리키는 말 속의 마감 ("시프 과제 오늘까지인 거"). 앞뒤가 띄어져 있을 때만 (제목의 '내일배움카드' 등은 아님)
+_N = r"(?:\d{1,2}|[일이삼사오육칠팔구십]{1,3})"
+_DUE_IN = re.compile(
+    rf"(?<!\S)(?:마감(?:이|일이)?\s*)?"
+    rf"(?P<when>오늘|내일|낼|모레|글피|어제|{_N}\s*월\s*{_N}\s*일|\d{{1,2}}/\d{{1,2}}|\d{{1,2}}\s*일"
+    rf"|(?:(?:이번|다다음|다음)\s*주|금주|담주)(?:\s*[월화수목금토일]요일)?|[월화수목금토일]요일)"
+    rf"(?:\s*까지)?(?:\s*마감)?(?:\s*(?:인|하는|해야\s*하는))?(?:\s*(?:거|것|꺼|건))?(?!\S)")
+
+
+def split_due(query: str, now: dt.datetime | None = None) -> tuple[str, tuple[dt.date, dt.date] | None]:
+    """'시프 과제 오늘까지인 거' → ('시프 과제', (오늘, 오늘)). 마감 얘기가 없으면 (그대로, None)."""
+    now = now or dt.datetime.now()
+    m = _DUE_IN.search(query or "")
+    if not m:
+        return query, None
+    w, today = m["when"], now.date()
+    if w == "어제":
+        lo = hi = today - dt.timedelta(days=1)
+    elif (n := {"이번주": 0, "금주": 0, "다음주": 1, "담주": 1, "다다음주": 2}.get(re.sub(r"\s", "", w))) is not None:
+        lo = today + dt.timedelta(days=7 * n - today.weekday())
+        hi = lo + dt.timedelta(days=6)
+    else:
+        try:
+            d = _due_dt(parse_due(w, now))
+        except ValueError:  # 다음 달에 없는 날 (31일)
+            d = None
+        if d is None:
+            return query, None
+        lo = hi = d.date()
+    rest = re.sub(r"\s+", " ", query[:m.start()] + " " + query[m.end():]).strip()
+    rest = re.sub(r"(?:^|\s)(?:거|것|꺼|할\s*일)$", "", rest)
+    return rest, (lo, hi)
+
+
+def _in(t: dict, span: tuple[dt.date, dt.date]) -> bool:
+    d = _due_dt(t.get("due"))
+    return d is not None and span[0] <= d.date() <= span[1]
+
+
+def find_tasks(query: str, tasks: list[dict], now: dt.datetime | None = None,
+               skip_due: str | None = None) -> tuple[list[dict], bool]:
+    """(후보, 확실한지). 이름과 마감을 둘 다 봄. 한쪽만 맞으면 확실하지 않음 → 하나뿐이어도 되묻는다.
+    skip_due: 새로 바꿀 마감. LLM이 그걸 task에도 넣었으면 찾는 조건으로 치지 않음."""
+    q = notion._key(query)
+    exact = [t for t in tasks if notion._key(t["title"]) == q]
+    if exact:
+        return exact, True
+    name, span = split_due(query, now)
+    if span is None:
+        return match_tasks(query, tasks), True
+    new = _due_dt(skip_due)
+    if new is not None and name and span == (new.date(), new.date()):
+        return match_tasks(name, tasks), True
+    dated = [t for t in tasks if _in(t, span)]
+    both = match_tasks(name, dated) if name else dated
+    titled = [t for t in tasks if q and q in notion._key(t["title"])]  # 날짜 말이 제목에 든 것 ('금요일 회의 준비')
+    if both or titled:
+        return both + [t for t in titled if t not in both], True
+    return (match_tasks(name, tasks) or dated), False
+
+
+_ID = "#id:"  # 되물어서 고른 할 일 (이름으로 다시 찾지 않게)
+_FILL = re.compile(r"(?:거|것|꺼|걸로|껄로|그거|까지|까지인|인|마감|할게|할래|해줘|줘|말이야|말야)")
+_VERB = {"complete": r"완료|완료해|완료해줘|끝|끝났어|했어|다|체크|체크해|체크해줘", "delete": r"지워|지워줘|삭제|삭제해|삭제해줘",
+         "update": r"바꿔|바꿔줘|고쳐|고쳐줘"}
+
+
+def match_answer(text: str, tasks: list[dict], verb: str = "", now: dt.datetime | None = None) -> list[int] | None:
+    """되물은 뒤의 말이 후보 중 어느 것인지. 후보와 상관없는 낱말이 하나라도 있으면 None (새 명령)."""
+    name, span = split_due(text, now)
+    words = [w for w in name.lower().split() if not _FILL.fullmatch(w) and not re.fullmatch(_VERB.get(verb) or r"(?!)", w)]
+    keys: list[str] = []
+    for w in words:
+        w = re.sub(r"(?<=.)(?:까지인거|까지|인거|거|꺼|것|걸로|으로|이요|요)$", "", w)
+        k = notion._key(w)
+        if not k or (len(k) < 2 and not k.isdigit()):
+            return None
+        keys.append(k)
+    if not keys and span is None:
+        return None
+
+    def ok(t: dict) -> bool:
+        title = notion._key(t["title"])
+        nums = re.findall(r"\d+", title)
+        return (span is None or _in(t, span)) and all(
+            k in nums if k.isdigit() else k in title and all(n in nums for n in re.findall(r"\d+", k)) for k in keys)
+
+    hits = [i for i, t in enumerate(tasks) if ok(t)]
+    return hits or None
+
+
+def _question(head: str, tasks: list[dict], verb: str) -> Question:
+    shown = tasks[:9]
+    text = head + "\n" + "\n".join(f"{i}. {_line(t)}" for i, t in enumerate(shown, 1))
+    if len(tasks) > len(shown):
+        text += f"\n(외 {len(tasks) - len(shown)}개는 이름을 더 자세히 말해 줘)"
+    return Question(text, [{"task": _ID + t["id"]} for t in shown], lambda s: match_answer(s, shown, verb),
+                    lambda idx: _question("그래도 여러 개야. 어느 거?", [shown[i] for i in idx], verb))
+
+
+def _pick(query: str, include_done: bool, verb: str = "", skip_due: str | None = None) -> tuple[dict | None, ToolResult | None]:
+    query = (query or "").strip()
+    if query.startswith(_ID):
+        for t in notion.query_tasks():
+            if t["id"] == query[len(_ID):]:
+                return t, None
+        return None, ToolResult("그 할 일은 이제 목록에 없는데?", ok=False)
     flt = None if include_done else {"property": "상태", "status": {"does_not_equal": "완료"}}
-    tasks = notion.query_tasks(flt)
-    hits = match_tasks(query, tasks)
-    if not hits and not include_done:  # 이미 완료된 것까지 찾아봄
-        hits = match_tasks(query, notion.query_tasks())
+    hits, sure = find_tasks(query, notion.query_tasks(flt), skip_due=skip_due)
+    if (not hits or not sure) and not include_done:  # 이미 완료된 것까지 찾아봄
+        more, more_sure = find_tasks(query, notion.query_tasks(), skip_due=skip_due)
+        if not hits or more_sure:
+            hits, sure = more, more_sure
     if not hits:
         return None, ToolResult(f"'{query}' 같은 할 일은 목록에 없는데?", ok=False)
-    if len(hits) > 1:
-        names = "\n".join(f"- {_line(t)}" for t in hits[:6])
-        return None, ToolResult(f"'{query}'에 해당하는 게 {len(hits)}개야. 어느 거?\n{names}", ok=False)
-    return hits[0], None
+    if len(hits) == 1 and sure:
+        return hits[0], None
+    if not sure:
+        head = f"'{query}'에 딱 맞는 건 없어. " + ("혹시 이거야?" if len(hits) == 1 else "혹시 이 중에 있어?")
+    else:
+        head = f"'{query}'에 해당하는 게 {len(hits)}개야. 어느 거?"
+    q = _question(head, hits, verb)
+    return None, ToolResult(q.text, ask=q)
 
 
 def _due_arg(due: str | None) -> tuple[str | None | bool, ToolResult | None]:
@@ -230,7 +342,7 @@ def _due_arg(due: str | None) -> tuple[str | None | bool, ToolResult | None]:
         return None, None
     iso = parse_due(due)
     if iso is None:
-        return False, ToolResult(f"마감 '{due}'을 날짜로 못 알아들었어. '내일 밤 11시', '12월 5일'처럼 말해 줘.", ok=False)
+        return False, ToolResult(f"마감 '{due}'을 날짜로 못 알아들었어. '내일 밤 11시', '12월 5일'처럼 말해 줘.", ask=True)
     return iso, None
 
 
@@ -257,7 +369,8 @@ GROUP = group(
     "todo",
     "노션 할 일 목록(투두)에 대한 요청: 할 일 추가·보기·완료·고치기·지우기, 마감 확인",
     hint="- 마감 날짜는 계산하지 말고 사용자가 말한 표현 그대로 due에 넣어라. 말에 날짜가 없으면 due를 넣지 마라.\n"
-         "- 할 일 이름(title/task)에는 마감 표현을 빼고 넣어라.\n"
+         "- 새 할 일 이름(title)에는 마감 표현을 빼고 넣어라. 이미 있는 할 일(task)을 가리킬 때는 '시프 과제 오늘까지인 거'처럼 "
+         "마감으로 짚은 말도 그대로 넣고, 새로 바꿀 마감은 due에만 넣어라.\n"
          "- 할 일 얘기를 해도 시키는 말이 아니면(할 일이 많아 힘들다, 마감이 빡세다 같은 기분·잡담) 도구를 호출하지 마라.",
     keywords=r"할\s*일|투두|todo|to-do|마감",
 )
@@ -281,7 +394,7 @@ def add_todo(title: str, due: str | None = None, category: str | None = None,
              priority: str | None = None, memo: str | None = None) -> ToolResult:
     title = (title or "").strip()
     if not title:
-        return ToolResult("뭘 할 일로 적을지 말해 줘.", ok=False)
+        return ToolResult("뭘 할 일로 적을지 말해 줘.", ask=True)
     due_iso, err = _due_arg(due)
     if err:
         return err
@@ -349,7 +462,7 @@ def list_todos(when: str | None = None, category: str | None = None, include_don
     group=GROUP,
 )
 def complete_todo(task: str) -> ToolResult:
-    t, err = _pick(task, include_done=False)
+    t, err = _pick(task, include_done=False, verb="complete")
     if err:
         return err
     if t["status"] == "완료":
@@ -385,8 +498,8 @@ def update_todo(task: str, title: str | None = None, due: str | None = None, sta
                               category=_choice(category, CATEGORIES), priority=_choice(priority, PRIORITIES),
                               memo=memo if memo else None)
     if not props:
-        return ToolResult("뭘 바꾸라는 건지 모르겠어. 마감·이름·상태 중에 말해 줘.", ok=False)
-    t, err = _pick(task, include_done=True)
+        return ToolResult("뭘 바꾸라는 건지 모르겠어. 마감·이름·상태 중에 말해 줘.", ask=True)
+    t, err = _pick(task, include_done=True, verb="update", skip_due=due_val or None)
     if err:
         return err
     new = notion.update_task(t["id"], props)
@@ -415,7 +528,7 @@ def update_todo(task: str, title: str | None = None, due: str | None = None, sta
     group=GROUP,
 )
 def delete_todo(task: str, dry_run: bool = False) -> ToolResult:
-    t, err = _pick(task, include_done=True)
+    t, err = _pick(task, include_done=True, verb="delete")
     if err:
         return err
     if dry_run:
