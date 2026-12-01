@@ -7,7 +7,7 @@ import threading
 import time
 import traceback
 
-from . import ask, convo, errors, history, io, registry, remind, skills, tools  # noqa: F401  (tools import = 도구 등록)
+from . import ask, convo, errors, history, io, ollama, registry, remind, skills, tools  # noqa: F401  (tools import = 도구 등록)
 from .config import load_config
 from .registry import ToolResult
 from .router import make_router
@@ -252,6 +252,9 @@ def gui_main(cfg, args) -> None:
             io.listen = voice.listen
             remind.start(cfg, notice, lambda: gui.state == "idle" and not gui.pending and winutil.idle_seconds() < 60)
             router = make_router(cfg, args.backend)
+            if hasattr(router, "warm"):  # 로컬 모델: Ollama를 켜 두고, 부르면 미리 데움
+                threading.Thread(target=ollama.ensure, args=(cfg.local_base_url,), daemon=True).start()
+                io.subscribe(lambda kind, v: router.warm() if kind == "state" and v == "listening" else None)
             loop(router)
         except Exception as e:
             traceback.print_exc()
@@ -266,6 +269,7 @@ def gui_main(cfg, args) -> None:
         if tray:
             tray.stop()
         shutdown()
+        ollama.stop()
 
 
 def main() -> None:

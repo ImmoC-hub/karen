@@ -211,9 +211,39 @@ class OllamaRouter:
         self.chat_model = chat_model or model
         self.keep_alive = keep_alive
         self.label = f"local:{model}" + (f" / 대화 {self.chat_model}" if self.chat_model != model else "")
+        from .ollama import Warmer
+
+        self.warmer = Warmer(self.base_url, self._warm_payload)
         self.think: bool | None = False  # 도구 선택엔 '생각 모드'가 필요 없어서 끔 (지원 안 하면 None)
 
+    def _warm_payload(self) -> dict[str, Any]:
+        """1단계 프롬프트(도구 목록)를 미리 읽혀 두는 요청. 답은 한 토큰만 만들고 버림."""
+        p = {"model": self.model, "messages": [{"role": "system", "content": _router_system("")},
+                                               {"role": "user", "content": "."}],
+             "tools": self._tools(), "stream": False, "keep_alive": self.keep_alive,
+             "options": {"temperature": 0, "num_predict": 1}}
+        if self.think is not None:
+            p["think"] = self.think
+        return p
+
+    def warm(self) -> None:
+        """부르자마자 불림: 말하는 동안 모델을 올리고 프롬프트를 읽혀 둠."""
+        self.warmer.start()
+
     def _post(self, path: str, payload: dict[str, Any]) -> tuple[int, str]:
+        from . import ollama
+
+        self.warmer.cancel()  # 데우는 중이면 비켜 줌
+        try:
+            out = self._post_once(path, payload)
+        except ConnectionError:  # 꺼져 있음 → 켜고 한 번 더
+            if not ollama.ensure(self.base_url):
+                raise RuntimeError(f"Ollama에 연결할 수 없어요 ({self.base_url}). Ollama를 켜지 못했어요.")
+            out = self._post_once(path, payload)
+        self.warmer.used()
+        return out
+
+    def _post_once(self, path: str, payload: dict[str, Any]) -> tuple[int, str]:
         import urllib.error
         import urllib.request
 
@@ -228,6 +258,8 @@ class OllamaRouter:
         except urllib.error.HTTPError as e:
             return e.code, e.read().decode("utf-8", "replace")
         except urllib.error.URLError as e:
+            if isinstance(e.reason, ConnectionError):
+                raise e.reason
             raise RuntimeError(f"Ollama에 연결할 수 없어요 ({self.base_url}). Ollama가 켜져 있나요? {e.reason}")
 
     @staticmethod

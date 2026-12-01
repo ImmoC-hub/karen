@@ -25,6 +25,9 @@ def ask(prompt: str, cfg, max_tokens: int = 200, timeout: float = 60) -> str:
         except Exception:
             pass
     try:
+        from . import ollama
+
+        ollama.ensure(cfg.local_base_url)
         model = cfg.chat_model or cfg.local_model
         data = json.dumps({"model": model, "prompt": prompt, "stream": False, "think": False,
                            "keep_alive": cfg.keep_alive, "options": {"num_predict": max_tokens}}).encode()
