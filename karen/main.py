@@ -7,7 +7,7 @@ import threading
 import time
 import traceback
 
-from . import ask, convo, errors, history, io, ollama, registry, remind, skills, tools  # noqa: F401  (tools import = 도구 등록)
+from . import ask, convo, errors, guard, history, io, ollama, registry, remind, skills, tools  # noqa: F401  (tools import = 도구 등록)
 from .config import load_config
 from .registry import ToolResult
 from .router import make_router
@@ -114,7 +114,15 @@ def handle(router, text: str) -> None:
         return
     result = router.route(text, context)  # 2) 작업이면 LLM이 도구 선택 (도구 묶음이면 2단계)
     if result.calls:
-        run_calls(result.calls)
+        calls, asks = guard.check_calls(result.calls, text, context)  # 지어낸 인자·안 시킨 일 거르기
+        if not calls and not asks:  # 하지 말라거나 나중에 하겠다는 말 → 대화
+            chat(router, text, "알았어, 안 할게.")
+            return
+        run_calls(calls)
+        for q, call in asks:
+            if ask.push(q, call):
+                convo.add("assistant", q.text)
+                io.say(q.text)
         return
     chat(router, text, result.message)  # 3) 도구가 필요 없는 말 → 대화
 

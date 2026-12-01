@@ -194,7 +194,7 @@ python -m karen.main           # 텍스트만
 - CK 서버: 드라이버 535라 P100을 GPU로 쓰는 마지막 Ollama가 v0.24.0이고, 이 버전은 qwen3.5 구조를 몰라서 9B는 CPU로 돌림 ([finetune/ck_bench.sh](finetune/ck_bench.sh), [finetune/ck_bench_cpu9b.sh](finetune/ck_bench_cpu9b.sh))
 
 ## 코드 구조
-- `karen/ask.py` 되묻기 · `karen/remind.py` 마감 알림 · `karen/phonetic.py` 소리 나는 대로 적힌 이름
+- `karen/guard.py` 지어낸 주차·안 시킨 사캠 확인 거르기 · `karen/ask.py` 되묻기 · `karen/remind.py` 마감 알림 · `karen/phonetic.py` 소리 나는 대로 적힌 이름
 - `karen/main.py` 진입점 · `voice.py`/`stt.py`/`tts.py` 음성 · `router.py` 도구 고르기 · `registry.py` 도구 등록 · `history.py` 작업 이력
 - `karen/gui/` 캐런 창: `window.py`(본체) · `panel.py`(입력창·빠른 실행) · `face.py`(얼굴 그리기) · `detail.py`(자세히 보기) · `winapi.py` · `theme.py`
 - `karen/tools/lecture_watch/` 강의 시청: `watcher.py`(시청 본체) · `panopto.py`(플레이어·로그인 헬퍼) · `videos.py`(영상 목록) · `commands.py`(음성 도구)
