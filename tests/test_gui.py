@@ -3,6 +3,7 @@ import unittest
 from unittest import mock
 
 import karen.gui.window as W
+from karen import ask
 
 
 class Gui(unittest.TestCase):
@@ -37,6 +38,26 @@ class Gui(unittest.TestCase):
         self.g._on("say", "가" * 1500 + "끝")
         self.assertTrue(self.g.current_doc()["rows"][-1][1].endswith("끝"))
 
+    def test_notice_stays_until_seen(self):
+        seen = []
+        self.g.on_notice_seen = lambda: seen.append(1)
+        self.g._on("notice", "⏰ 마감")
+        self.g.state, self.g.hide_at = "listening", 0
+        self.g._on("state", "listening")  # 부르기만 해선 안 사라짐
+        self.assertEqual((self.g.notice, seen), (["⏰ 마감"], []))
+        self.g._new_command()
+        self.assertEqual((self.g.notice, seen), ([], [1]))
+
+    def test_question_stays_while_listening(self):
+        ask.push(ask.Question("어느 거?\n1. 가", [{}]), None)
+        self.addCleanup(ask.clear)
+        self.g._on("say", "듣고 있어.")
+        self.g._on("state", "listening")
+        self.assertEqual(self.g.lines, ["어느 거?\n1. 가"])
+        ask.clear()
+        self.g._on("state", "listening")
+        self.assertEqual(self.g.lines, [])
+
     def test_short_has_no_button(self):
         self.g._on("say", "듣고 있어.")
         self.assertIsNone(self.g.current_doc())
@@ -45,5 +66,5 @@ class Gui(unittest.TestCase):
         self.g.full, self.g.lines = True, ["지난 대답"]
         with mock.patch.object(W.tts, "speak") as speak:
             self.g._on("notice", "⏰ 마감")
-        self.assertEqual((self.g.full, self.g.lines, self.g.resting), (False, ["⏰ 마감"], True))
+        self.assertEqual((self.g.full, self.g.lines, self.g.notice, self.g.resting), (False, [], ["⏰ 마감"], True))
         speak.assert_not_called()

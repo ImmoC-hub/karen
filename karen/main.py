@@ -239,6 +239,8 @@ def gui_main(cfg, args) -> None:
         io._log(text)
         gui.post("notice", text)
 
+    gui.on_notice_seen = remind.acknowledge
+
     def worker() -> None:
         try:
             from .voice import VoiceInput

@@ -9,7 +9,7 @@ import datetime as dt
 import difflib
 import re
 
-from .. import notion
+from .. import notion, phonetic
 from ..ask import Question
 from ..registry import ToolResult, group, tool
 
@@ -191,7 +191,7 @@ def match_tasks(query: str, tasks: list[dict]) -> list[dict]:
     qn = re.findall(r"\d+", q)
     scored = []
     for t in tasks:
-        k = notion._key(t["title"])
+        k, q = notion._key(t["title"]), notion._key(phonetic.respell(query, t["title"]))  # '멀록랩' → 'Malloclab'
         if not k or any(n not in re.findall(r"\d+", k) for n in qn):
             continue
         if q in k or k in q:
@@ -284,7 +284,7 @@ def match_answer(text: str, tasks: list[dict], verb: str = "", now: dt.datetime 
     for w in words:
         w = re.sub(r"(?<=.)(?:까지인거|까지|인거|거|꺼|것|걸로|으로|이요|요)$", "", w)
         k = notion._key(w)
-        if not k or (len(k) < 2 and not k.isdigit()):
+        if not k or (len(k) < 2 and not k.isdigit() and not any(phonetic.respell(text, t["title"]) != text for t in tasks)):
             return None
         keys.append(k)
     if not keys and span is None:
@@ -297,6 +297,11 @@ def match_answer(text: str, tasks: list[dict], verb: str = "", now: dt.datetime 
             k in nums if k.isdigit() else k in title and all(n in nums for n in re.findall(r"\d+", k)) for k in keys)
 
     hits = [i for i, t in enumerate(tasks) if ok(t)]
+    if not hits:  # '멀록랩 2' → 'Malloclab 2' 로 바꿔 한 번 더
+        for t in tasks:
+            alt = phonetic.respell(text, t["title"])
+            if alt != text:
+                return match_answer(alt, tasks, verb, now)
     return hits or None
 
 

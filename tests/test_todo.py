@@ -66,14 +66,14 @@ class Find(Base):
         for q, want in (("시프 과제 오늘까지", "p0"), ("시프 과제 오늘까지인거", "p0"), ("오늘까지인 시프 과제", "p0"),
                         ("오늘 마감인 거", "p0"), ("인문고전 과제 내일까지", "p3"), ("시프 과제 12월 7일까지", "p1"),
                         ("시프 과제 다음 주", "p1"), ("알고리즘 hw4", "p2"), ("금요일 회의 준비", "p5"),
-                        ("시프과제 mallocLab1", "p0")):
+                        ("시프과제 mallocLab1", "p0"), ("멀록랩 오늘까지인거", "p0"), ("말록랩 2", "p1"), ("멀록 랩2", "p1")):
             with self.subTest(q):
                 self.again()
                 self.run_tool(q)
                 self.assertEqual(self.acts, [("완료", want)])
 
     def test_unsure_asks(self):
-        for q in ("시프 과제", "멀록랩 오늘까지인거", "시프 과제 어제까지", "인문고전 과제"):
+        for q in ("시프 과제", "멀록랩", "우주여행 오늘까지인거", "시프 과제 어제까지", "인문고전 과제"):
             with self.subTest(q):
                 self.again()
                 self.run_tool(q)
@@ -101,7 +101,7 @@ class Answer(Base):
 
     def test_picks(self):
         for say, want in (("1번", "p0"), ("2번", "p1"), ("두 번째 거", "p1"), ("마지막 거", "p1"), ("오늘 거", "p0"),
-                          ("오늘까지인 거", "p0"), ("malloclab 2", "p1"), ("malloclab2 완료해줘", "p1"), ("2번이요", "p1")):
+                          ("오늘까지인 거", "p0"), ("malloclab 2", "p1"), ("malloclab2 완료해줘", "p1"), ("2번이요", "p1"), ("멀록랩 2", "p1"), ("말록 랩 1", "p0")):
             with self.subTest(say):
                 self.ask(say)
                 self.assertEqual((self.acts, self.router.seen), ([("완료", want)], []))
@@ -126,7 +126,7 @@ class Answer(Base):
                 self.assertEqual((self.acts, self.router.seen, ask.current()), ([], [say], None))
 
     def test_single_candidate_yes(self):
-        self.ask("응 맞아", q="멀록랩 오늘까지인거")
+        self.ask("응 맞아", q="우주여행 오늘까지인거")
         self.assertEqual(self.acts, [("완료", "p0")])
 
     def test_number_conflicts_with_title(self):

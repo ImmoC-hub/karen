@@ -1,4 +1,8 @@
-"""마감 알림: 노션 할 일 중 마감이 내일까지인 것을 (전날 아침부터) 캐런 창에 글자로 한 번씩 알린다 (말하지 않음)."""
+"""마감 알림: 노션 할 일 중 마감이 내일까지인 것을 (전날 아침부터) 캐런 창에 글자로 알린다 (말하지 않음).
+
+사용자가 닫거나 새 명령을 할 때까지 떠 있고, 그때 비로소 '알림'으로 기록한다 (못 보고 꺼졌으면 다음에 다시 뜸).
+볼 영상 마감은 마지막 사캠 확인 때 본 것(data/lms_due.json)을 쓴다.
+"""
 from __future__ import annotations
 
 import datetime as dt
@@ -9,6 +13,9 @@ import traceback
 
 from .config import ROOT
 
+VIDEOS = ROOT / "data" / "lms_due.json"  # {과목: [{id, title, due}]} 사캠 확인이 적어 둔 볼 영상
+_lock = threading.Lock()
+_shown: dict[str, str] = {}  # 지금 창에 떠 있고 아직 확인 안 한 것
 STATE = ROOT / "data" / "reminded.json"  # 이미 알린 것 {할 일 id: 마감}. 마감이 바뀌면 다시 알림
 
 
@@ -54,21 +61,68 @@ def _load() -> dict[str, str]:
         return {}
 
 
+def _videos() -> dict[str, list[dict]]:
+    try:
+        d = json.loads(VIDEOS.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write(path, data: dict) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def save_videos(course: str, videos) -> None:
+    """사캠 확인에서 본 '볼 영상'(출석 반영·기간 안·미완료)을 적어 둠."""
+    with _lock:
+        d = _videos()
+        d[course] = [{"id": v.row_id, "title": f"{course} {v.week}주차 영상 · {v.title}", "due": v.end.isoformat()}
+                     for v in videos]
+        _write(VIDEOS, d)
+
+
+def video_done(course: str, row_id: str) -> None:
+    """캐런이 다 본 영상은 알릴 것에서 뺌."""
+    with _lock:
+        d = _videos()
+        if course in d:
+            d[course] = [v for v in d[course] if v["id"] != row_id]
+            _write(VIDEOS, d)
+
+
+def video_tasks() -> list[dict]:
+    with _lock:
+        return [{**v, "id": f"video|{c}|{v['id']}", "status": "할 일"} for c, vs in _videos().items() for v in vs]
+
+
+def acknowledge() -> None:
+    """떠 있던 알림을 사용자가 확인함 → 다시 안 알림."""
+    with _lock:
+        if _shown:
+            _write(STATE, _load() | _shown)
+            _shown.clear()
+
+
 def check(show, now: dt.datetime | None = None, hours: float = 24) -> list[dict]:
-    """한 번 확인. 알릴 게 있으면 show(글)을 부르고 기록."""
+    """한 번 확인. 알릴 게 새로 있으면 show(글)을 부름. 기록은 acknowledge()에서."""
     from . import notion
 
     now = now or dt.datetime.now()
-    tasks = notion.query_tasks({"property": "상태", "status": {"does_not_equal": "완료"}})
-    seen = _load()
-    soon = due_soon(tasks, seen, now, hours)
-    if soon:
+    tasks = notion.query_tasks({"property": "상태", "status": {"does_not_equal": "완료"}}) + video_tasks()
+    with _lock:
+        soon = due_soon(tasks, _load(), now, hours)
+        new = [t for t in soon if _shown.get(t["id"]) != t["due"]]
+        if new:
+            _shown.clear()
+            _shown.update({t["id"]: t["due"] for t in soon})
+    if new:  # 떠 있던 것까지 합쳐 다시 보여 줌
         show(message(soon, now))
-        alive = {t["id"] for t in tasks}  # 끝났거나 지운 것의 기록은 버림
-        seen = {k: v for k, v in seen.items() if k in alive} | {t["id"]: t["due"] for t in soon}
-        STATE.parent.mkdir(parents=True, exist_ok=True)
-        STATE.write_text(json.dumps(seen, ensure_ascii=False), encoding="utf-8")
-    return soon
+    return new
 
 
 def start(cfg, show, idle) -> None:

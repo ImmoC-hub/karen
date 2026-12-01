@@ -29,6 +29,7 @@ DEFAULT_NAMES = ["캐런", "카렌", "케런", "캐렌", "카런", "케렌", "�
 # (합성 음성 14개 중 7 → 12개. 이름만 있으면 "캐런, 다운로드 정리해줘"에서 이름을 빼먹음). 잡음에선 지어내지 않음
 WAKE_PROMPT = "캐런, 다운로드 정리해줘. 캐런아, 강의 틀어줘. 캐런?"
 VERIFY_PROMPT = "캐런아, 시청 상태 알려줘. 야 캐런, 캡처 끝. 캐런."  # 의심스러울 때 확인용 (명령이 다른 힌트)
+VERIFY_PROMPT2 = "캐런, 사캠 확인해줘. 캐런아, 할 일 뭐 있어? 캐런."
 WAKE_LOG = ROOT / "data" / "wake.log"
 WAKE_CLIPS = ROOT / "data" / "wake_clips"  # 호출로 판정된(또는 의심된) 소리 — 나중에 실제 목소리로 조정할 때 씀
 KEEP_CLIPS = 40
@@ -185,13 +186,28 @@ class VoiceInput:
             # no_speech_prob가 높게 나옴(합성 음성 실측: 진짜 부름 0.01~0.18, 환각 0.23~0.6, 실제 오호출 0.33).
             # 애매하면 명령이 다른 힌트로 한 번 더 받아써서 이름이 또 나와야 인정 (환각은 힌트를 따라 바뀜)
             ns = max((s[1] for s in info if s[3]), default=1.0)
-            if ns >= self.sure_ns:
-                again = self.tr.transcribe(clip, prompt=VERIFY_PROMPT, beam_size=1, strict=True)
+            # 낮은 ns로 나오는 베끼기도 있음(실제 오호출 0.03~0.19) → 이름 말고 다른 말이 섞였으면 ns와 상관없이 확인.
+            # 저장된 녹음 37개: 오호출은 확인에서 이름이 모두 사라지고, 이름만 부른 진짜 호출은 그대로 통과
+            only = self._only_name(text)
+            if not only and len(self.name_re.findall(text)) >= 2:  # '캐런아, 강의 틀어줘. 캐런아, 강의 틀어줘.' = 되풀이 환각
+                m = None
+            elif ns >= self.sure_ns or not only:
+                again = self.tr.transcribe(clip, prompt=VERIFY_PROMPT, beam_size=1, strict=True, steady=True)
                 note = f" (의심 ns={ns} → 다시: {again!r})"
                 if not self._call(again):
                     m = None
+                elif not only:  # 명령까지 들렸으면 힌트를 또 바꿔서 한 번 더 (바로 실행되니 더 조심)
+                    again = self.tr.transcribe(clip, prompt=VERIFY_PROMPT2, beam_size=1, strict=True, steady=True)
+                    note += f" (또 다시: {again!r})"
+                    if not self._call(again):
+                        m = None
         self._log(clip, info, text + note, bool(m))
         return m, text
+
+    def _only_name(self, text: str) -> bool:
+        """'캐런?', '야, 캐런아.'처럼 이름만 부른 것인지."""
+        rest = self.name_re.sub(" ", text, count=1)
+        return re.sub(r"[\s,.!?~]+", "", rest).lower() in self.INTERJECTIONS
 
     INTERJECTIONS = ("", "야", "어", "저기", "헤이", "hey", "오케이", "ok", "자", "네", "예", "응", "아", "어이")  # "야"가 "네"로 적히기도 함
 

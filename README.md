@@ -114,7 +114,7 @@ python -m karen.main           # 텍스트만
   - [x] 타자 입력: 한글을 칠 때마다 흰색 작은 네모가 뜨고 글자가 한 글자씩 밀리는 문제 수정 (IME 조합 중 표시 문제)
   - [x] 컨트롤 빠른 실행: 비슷한 기능끼리 묶고, 과목별로 하는 작업은 과목 번호를 누르면 옆에 세부 목록이 펼쳐지는 식으로 정리
 - [x] **사캠 전체 확인이 너무 오래 걸림**: "전체 확인"은 7과목 × 전 주차 자료를 항목마다 열어 보는 데다, 미리보기(dry-run)와 실제 실행으로 두 번 돈다. 과목별 병렬화, 미리보기 결과 재사용, 진행 상황 음성 안내 검토
-- [ ] **마감 알림** (노션 할 일은 됨: 전날 아침 9시부터, 컴퓨터를 쓰고 있을 때 창에 글자로 한 번. 남은 것: 사캠 퀴즈·영상 마감): 사캠 과제·퀴즈·영상 마감을 읽어 "이번 주 마감 뭐 있어?"에 답하고, 마감 하루 전이면 창에 알림
+- [ ] **마감 알림** (노션 할 일·볼 영상은 됨: 전날 아침 9시부터, 컴퓨터를 쓰고 있을 때 창에 글자로. 닫거나 새 명령을 할 때까지 떠 있음. 영상은 마지막 사캠 확인 기준. 남은 것: 사캠 퀴즈 마감): 사캠 과제·퀴즈·영상 마감을 읽어 "이번 주 마감 뭐 있어?"에 답하고, 마감 하루 전이면 창에 알림
 - [ ] **웹검색**: "오늘 날씨 어때?", "○○ 뜻이 뭐야?"처럼 최신 정보가 필요한 질문에 웹을 검색해 짧게 요약해 답하기. 검색 도구를 라우터에 추가하고, 답할 때 출처를 말풍선에 링크로 남기기
 - [ ] **RAG (내 자료로 답하기)**: 과목 폴더의 강의 PDF·캡처 PDF·공지를 쪼개 임베딩해 두고, "컴구 13주차에 캐시 뭐라고 했어?" 같은 질문에 관련 부분을 찾아 답하기. 새 자료를 받을 때 색인도 갱신, 답에는 파일·쪽 번호 표시
 - [x] **얼굴 색으로 상태 표시**: 카렌이 일하는 동안엔 얼굴(녹색 줄)이 주황색으로, 오류가 나면 빨간색으로 바뀌게
@@ -134,7 +134,7 @@ python -m karen.main           # 텍스트만
     - `karen-9b` = qwen3.5:9b 의 글자 모델만 (이미지 처리 부분 0.9GB 뺌, [finetune/Modelfile.karen-9b](finetune/Modelfile.karen-9b)), `num_ctx 4096`
     - Ollama 사용자 환경변수: `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0`(대화 기억 8비트), `OLLAMA_MAX_LOADED_MODELS=1`, `OLLAMA_IGPU_ENABLE=1`(이게 빠지면 내장 GPU를 버리고 CPU로 돎). 바꾼 뒤엔 Ollama 트레이 앱을 완전히 껐다 켜야 적용
     - 결과: LLM 메모리 약 12.3GB(모델 2개) → 약 6.3GB(karen-9b, Ollama 표시 5.3GB). 속도는 4B와 비슷 (도구 약 5.5s, 대화 판단+대답 약 5.9+5.8s)
-  - 남은 일: 안 쓰는 `faster-whisper-large-v3-turbo` 캐시(1.6GB, 디스크) 지우기. 더 줄이려면 IQ4_XS 양자화(약 −0.6GB, 벤치로 품질 확인 필요)
+  - 안 쓰는 `faster-whisper-large-v3-turbo` 캐시(1.6GB, 디스크)는 2026-12-01에 휴지통으로 옮김. 더 줄이려면 IQ4_XS 양자화(약 −0.6GB, 벤치로 품질 확인 필요)
 - [x] **대화 v3**: v2(예시 대화·짧은 규칙)는 문법이 크게 좋아졌지만 정직 점수가 일부 떨어짐. 원인 ① 말투 예시 대화를 실제로 오간 대화로 착각 ("불안해서 잠이 안 와" → "그런데도 강의를 끝내셨다니", "다시 말해줘" → 예시 속 배열 설명 반복) ② 줄인 규칙에서 "못 하는 일을 해 드리겠다고 제안하지 않는다"가 빠져 알람·음악·정리를 해 주겠다고 함. 고칠 것: 예시 뒤에 "여기까지는 말투 예시, 실제 대화 아님" 구분 + 사실로 기억할 만한 내용 없는 예시로 교체, 제안 금지 규칙 복구. 그다음 `karen.bench_big --chat-style v3`로 다시 비교
 - [x] **과목명 오타 찾기**: `resolve_course`가 "컴꾸", "블채프", "알고리즌" 같은 음성 인식 오타를 못 찾음 (어려운 세트에서 인자 점수가 81로 떨어진 주원인). 별칭과 글자 유사도로 가장 가까운 과목 고르기 + 자주 나오는 오타 사전(사켐→사캠, 바다줘→받아줘, 쭈차→주차), 한글 숫자→숫자("십삼 주차"→13)
 - [ ] **(나중에) 9B 라우터 파인튜닝**: 9B는 학습 없이도 기본 93/100이라 급하지 않음. 학습으로 노릴 것은 hard2의 '시키는 말 같지만 아닌' 함정("다운로드 정리하지 마", "컴구 자료 받아야 하는데 내일 할래")과 스킬 이름 혼동
@@ -149,7 +149,7 @@ python -m karen.main           # 텍스트만
   - 걸리는 점: 9B는 4비트여도 가중치만 약 5GB라 8GB에 아슬아슬. Karen 학습 문장은 도구 설명 포함 약 1,700토큰이라 5번(1,024로 자르기)을 그대로 못 씀 → 학습용 도구 설명을 줄이거나 2,048 유지. Unsloth가 Qwen3.5(하이브리드 구조)를 지원하는지 먼저 확인
   - CK 서버(P100 16GB)는 bitsandbytes 4비트가 sm_60에서 도는지 불확실하고, fp16 LoRA는 9B 가중치만 18GB라 안 들어감
   - 그래도 모자라면: DeepSpeed ZeRO-Offload(옵티마이저를 RAM으로, 느림), Kaggle T4×2·Colab T4(무료), RunPod·Vast.ai 24GB GPU(유료, 시간당 몇백~천 원대)
-- [x] **테스트 추가**: 라우터 도구 선택(`bench.py`를 회귀 테스트로), 파일 정리·되돌리기, `list_videos`를 자동 테스트로 (아래 '자동화할 수 있는 것' 참고)
+- [x] **테스트 추가** (`tests/`, 라우터 전체 벤치만 남음): 파일 정리·되돌리기, `list_videos`, 할 일·되묻기, 마감 알림, 호출어, 창을 자동 테스트로 (아래 '자동화할 수 있는 것' 참고)
 
 ## 모델 벤치 기록 (2026-11-28)
 `python -m karen.bench_big` = 도구 선택 100 + 대화 100 ([karen/bench_cases.py](karen/bench_cases.py)), `--suite hard` = 오타·이상한 어순 도구 100, `--suite hard2` = 더 어려운 도구 100(말 바꾸기·부정·함정) + 대화 함정 100. 대화 품질은 `python -m karen.bench_judge`(claude-sonnet-5-5가 문법·알맞음·정직을 매김), 표는 `python -m karen.bench_report`. 결과 JSON은 `bench_results/`(git 제외).
@@ -194,7 +194,7 @@ python -m karen.main           # 텍스트만
 - CK 서버: 드라이버 535라 P100을 GPU로 쓰는 마지막 Ollama가 v0.24.0이고, 이 버전은 qwen3.5 구조를 몰라서 9B는 CPU로 돌림 ([finetune/ck_bench.sh](finetune/ck_bench.sh), [finetune/ck_bench_cpu9b.sh](finetune/ck_bench_cpu9b.sh))
 
 ## 코드 구조
-- `karen/ask.py` 되묻기 · `karen/remind.py` 마감 알림
+- `karen/ask.py` 되묻기 · `karen/remind.py` 마감 알림 · `karen/phonetic.py` 소리 나는 대로 적힌 이름
 - `karen/main.py` 진입점 · `voice.py`/`stt.py`/`tts.py` 음성 · `router.py` 도구 고르기 · `registry.py` 도구 등록 · `history.py` 작업 이력
 - `karen/gui/` 캐런 창: `window.py`(본체) · `panel.py`(입력창·빠른 실행) · `face.py`(얼굴 그리기) · `detail.py`(자세히 보기) · `winapi.py` · `theme.py`
 - `karen/tools/lecture_watch/` 강의 시청: `watcher.py`(시청 본체) · `panopto.py`(플레이어·로그인 헬퍼) · `videos.py`(영상 목록) · `commands.py`(음성 도구)
@@ -205,7 +205,7 @@ python -m karen.main           # 텍스트만
 ## 테스트 체크리스트 (아직 안 해본 것)
 **자동화할 수 있는 것 (테스트 코드로 옮길 후보 — 사캠 로그인·마이크 없이 가능)**
 - [x] 실제 Downloads 정리 → 결과 폴더 확인 → "취소"로 되돌리기 (임시 폴더로 `organize_files`/`undo_organize`)
-- [ ] 라우터가 말을 맞는 도구로 연결하는지 (`python -m karen.bench`를 회귀 테스트로)
+- [ ] 라우터가 말을 맞는 도구로 연결하는지 (할 일 6문장은 `tests/test_router_llm.py`. 전체 `python -m karen.bench`는 아직)
 - [ ] 로컬 모델 학습 데이터 다시 생성 + 재학습 (`python finetune/gen_data.py` → 시청 도구 예문 포함)
 - [x] 영상 목록 읽기: `lecture_watch.videos.list_videos`가 기간 안/밖·완료 영상을 가려내는지 (저장해 둔 HTML로)
 

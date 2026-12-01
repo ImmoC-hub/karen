@@ -27,7 +27,7 @@ import threading
 import time
 import tkinter as tk
 
-from .. import quick, tts
+from .. import ask, quick, tts
 from ..hotkey import KeyGate
 from .detail import DetailMixin
 from .face import FaceMixin
@@ -69,6 +69,8 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
         self.doc: dict | None = None  # 끝난 작업의 자세히 보기 (사캠 확인 결과)
         self.resting = False  # 확인할 것이 남아 떠 있기만 한 상태 (키를 가로채지 않음)
         self.lines: list[str] = []  # 캐런이 한 말 (전체. 말풍선에는 SHOWN자까지만)
+        self.notice: list[str] = []  # 아직 확인 안 한 마감 알림 (확인할 때까지 떠 있음)
+        self.on_notice_seen = lambda: None
         self.link = ""  # 말풍선을 누르면 열 파일 (캡처 PDF)
         self.t0 = time.time()
         self._fade_id = 0
@@ -172,6 +174,9 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
             if v == "listening":
                 self.heard_text, self.lines, self.link = "", [], ""  # 오류는 실제로 말이 들어올 때 지움 (부르기만 하면 남음)
                 self.doc = None
+                q = ask.current()
+                if q is not None:  # 되묻는 중: '1번'이라고 답할 수 있게 목록을 남겨 둠
+                    self.lines = [q.text]
             if v in ("loading", "listening", "thinking"):
                 self.show()
             if v == "idle":
@@ -209,9 +214,8 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
             if fresh:  # 지난 대화는 치우고 작은 창으로
                 self.full = False
                 self.heard_text, self.lines, self.link, self.doc = "", [], "", None
-            self.lines = (self.lines + [str(v)])[-3:]
+            self.notice = [str(v)]
             self.show()
-            self.hide_at = max(self.hide_at, now + 60)
             self.resting = fresh or self.resting
         elif kind == "link":  # 끝난 작업의 PDF 경로 → 말풍선을 누르면 열림
             self.link = str(v or "")
@@ -245,7 +249,7 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
         return {"title": f"오류 {len(self.errors)}개 자세히 보기", "rows": rows}
 
     def _reply_shown(self) -> str:
-        return "\n".join(ln if len(ln) <= SHOWN else ln[:SHOWN].rstrip() + "…" for ln in self.lines)
+        return "\n".join(ln if len(ln) <= SHOWN else ln[:SHOWN].rstrip() + "…" for ln in self.notice + self.lines)
 
     def _bubble_size(self) -> tuple[tuple, int, int]:
         """말풍선의 (글꼴, 글 너비, 글 높이 한도)."""
@@ -256,9 +260,9 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
 
     def _reply_cut(self) -> bool:
         """대답이 길어 말풍선에서 잘리는지 (잘리면 '자세히 보기'를 붙임)."""
-        if not self.lines:
+        if not self.notice and not self.lines:
             return False
-        if any(len(ln) > SHOWN for ln in self.lines):
+        if any(len(ln) > SHOWN for ln in self.notice + self.lines):
             return True
         font, wrap, budget = self._bubble_size()
         c, gap = self.face if self.full else self.top, self.px(4)
@@ -273,15 +277,22 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
 
     def _reply_doc(self) -> dict:
         """캐런이 한 말 전체를 담은 자세히 보기 문서."""
-        rows = [("p", ln.rstrip(), None) for text in self.lines for ln in text.splitlines() if ln.strip()]
+        rows = [("p", ln.rstrip(), None) for text in self.notice + self.lines for ln in text.splitlines() if ln.strip()]
         return {"title": "대답 자세히 보기", "rows": rows}
 
     def ack_errors(self) -> None:
         """오류를 확인함 → 빨강 끔."""
         self.errors = []
 
+    def ack_notice(self) -> None:
+        """마감 알림을 확인함 → 다시 안 알림."""
+        if self.notice:
+            self.notice = []
+            self.on_notice_seen()
+
     def _new_command(self) -> None:
         self.ack_errors()
+        self.ack_notice()
         self.lines, self.link, self.doc = [], "", None
 
     def touch(self) -> None:
@@ -294,6 +305,7 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
         self.close_detail()
         if self.visible and not self.pending and self.mode != "input":
             self.ack_errors()
+            self.ack_notice()
         self.hide()
         self._update_mood()
 
@@ -421,7 +433,7 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
             self._bubble(t, [(self.heard_text, UTEXT)], UBORDER, "r", int(self.fh * 0.7))
         elif self.heard_text:
             y = self._bubble(t, [(self.heard_text, UTEXT)], UBORDER, "r", y) + S(2)
-        items: list[tuple] = [(self._reply_shown(), m.line)] if self.lines else []
+        items: list[tuple] = [(self._reply_shown(), m.line)] if self.notice or self.lines else []
         if self.error_text:
             items.append((self.error_text, ERR))
         acts = []
@@ -509,7 +521,7 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
                 self.close_panel()
             if (self.state == "idle" and not self.pending and self.mode is None and not speaking
                     and (self.full or not self._hovered()) and time.time() > self.hide_at):
-                if not self.errors and self.doc_open is None:
+                if not self.errors and not self.notice and self.doc_open is None:
                     self.hide()
                 elif not self.resting:  # 확인할 게 남음: 숨기지 않고 작은 창으로 얌전히 떠 있음
                     self.resting = True

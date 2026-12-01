@@ -17,13 +17,34 @@ class Remind(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tasks, self.shown = [], []
-        for p in (mock.patch.object(remind, "STATE", Path(tmp.name) / "r.json"),
+        remind._shown.clear()
+        self.addCleanup(remind._shown.clear)
+        for p in (mock.patch.object(remind, "VIDEOS", Path(tmp.name) / "v.json"),
+                  mock.patch.object(remind, "STATE", Path(tmp.name) / "r.json"),
                   mock.patch.object(notion, "query_tasks", lambda f=None: self.tasks)):
             p.start()
             self.addCleanup(p.stop)
 
-    def at(self, *a):
-        return [t["id"] for t in remind.check(self.shown.append, dt.datetime(*a))]
+    def at(self, *a, ack=True):
+        out = [t["id"] for t in remind.check(self.shown.append, dt.datetime(*a))]
+        if ack:
+            remind.acknowledge()
+        return out
+
+    def test_unseen_comes_back(self):
+        self.tasks = [task("a", "2026-12-02T23:59:00+09:00")]
+        self.assertEqual(self.at(2026, 12, 1, 10, ack=False), ["a"])
+        self.assertEqual(self.at(2026, 12, 1, 11, ack=False), [])  # 떠 있는 동안은 또 띄우지 않음
+        remind._shown.clear()  # 확인 못 하고 캐런이 꺼졌다 켜짐
+        self.assertEqual(self.at(2026, 12, 1, 12), ["a"])
+        self.assertEqual(self.at(2026, 12, 1, 13), [])
+
+    def test_videos(self):
+        end = dt.datetime(2026, 12, 2, 23, 59)
+        remind.save_videos("시프", [mock.Mock(row_id="r1", week=13, title="A", end=end), mock.Mock(row_id="r2", week=13, title="B", end=end)])
+        remind.video_done("시프", "r1")
+        self.assertEqual(self.at(2026, 12, 1, 10), ["video|시프|r2"])
+        self.assertIn("시프 13주차 영상 · B", self.shown[0])
 
     def test_window_and_once(self):
         self.tasks = [task("a", "2026-12-02T23:59:00+09:00")]

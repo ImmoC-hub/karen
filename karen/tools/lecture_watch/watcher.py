@@ -8,6 +8,7 @@ import time
 from datetime import datetime
 
 
+from ... import remind
 from ...config import Course, load_config
 from ...lms.browser import LoggedOut, ensure_login, on_login_page, open_context, save_cookies
 from ...winutil import close_desktop, go_desktop, new_desktop
@@ -125,6 +126,7 @@ class Watcher:
                     self.log.append(f"{'완료' if ok else '실패'}: {self.current}{'' if ok else ' (' + why + ')'}")
                     if ok:
                         self.done += 1
+                        remind.video_done(c.name, v.row_id)
                 self.current = None
                 if not self._stop.is_set():
                     ids = {c.name: {v.row_id for cc, v in plan if cc is c} for c in self.courses}

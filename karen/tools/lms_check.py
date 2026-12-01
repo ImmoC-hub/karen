@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .. import remind
 from ..config import ROOT, Config, Course, load_config
 from ..lms.browser import BASE, ensure_login, on_login_page, open_context
 from ..registry import ToolResult, tool
@@ -235,6 +236,7 @@ class Checker:
             text: r.innerText.replace(/\s+/g, ' ')}))""")
         todo, _ = list_videos(page)
         f.unwatched = len(todo)
+        remind.save_videos(c.name, todo)
         self._undone = [(r["id"], r["title"], _period_end(r["text"])) for r in rows
                         if r["badge"] == "자료" and r["id"] and r["state"] != "F"]
         for r in rows:
