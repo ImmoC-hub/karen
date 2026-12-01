@@ -49,6 +49,7 @@ class Config:
     courses: tuple[Course, ...]
     notion: dict = field(default_factory=dict)
     remind: dict = field(default_factory=dict)
+    claude: dict = field(default_factory=dict)
 
     @property
     def semester_dir(self) -> Path:
@@ -85,6 +86,7 @@ def load_config(path: Path | None = None) -> Config:
         subdir_keywords={k: tuple(v) for k, v in org["subdir_keywords"].items()},
         notion=raw.get("notion", {}),
         remind=raw.get("remind", {}),
+        claude=raw.get("claude", {}),
         courses=tuple(
             Course(
                 name=c["name"],

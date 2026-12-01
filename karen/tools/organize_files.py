@@ -29,13 +29,29 @@ def resolve_course(cfg: Config, text: str) -> Course | None:
     return best[1] if best else None
 
 
+def resolve_course_fuzzy(cfg: Config, text: str) -> Course | None:
+    """소리가 비슷하게 잘못 적힌 과목명: '컴꾸'→컴구, '블채프'→블체프, '알고리즌'→알고리즘. 두 과목이 똑같이 비슷하면 None."""
+    from ..phonetic import sound_gap
+
+    t = _norm(text)
+    gaps: list[tuple[int, Course]] = []
+    for c in cfg.courses:
+        g = [d for a in (c.name, *c.aliases) if re.search(r"[가-힣]", a) and (d := sound_gap(t, _norm(a))) is not None]
+        if g:
+            gaps.append((min(g), c))
+    gaps.sort(key=lambda x: x[0])
+    if not gaps or (len(gaps) > 1 and gaps[0][0] == gaps[1][0]):
+        return None
+    return gaps[0][1]
+
+
 _llm_cache: dict[str, str | None] = {}
 
 
 def resolve_course_smart(cfg: Config, text: str) -> Course | None:
-    """사용자가 말한 과목: 등록된 이름·별칭이 들어 있으면 바로(규칙), 아니면 LLM이 어느 과목인지 해석.
+    """사용자가 말한 과목: 등록된 이름·별칭이 들어 있으면 바로(규칙), 소리가 비슷하면 그것, 아니면 LLM이 어느 과목인지 해석.
     ('객체 지향', '알고', '컴퓨터 구조론' 처럼 별칭 목록에 없는 말도 알아듣게.) 파일명 분류에는 쓰지 않는다."""
-    c = resolve_course(cfg, text or "")
+    c = resolve_course(cfg, text or "") or resolve_course_fuzzy(cfg, text or "")
     if c is not None or not (text or "").strip():
         return c
     key = _norm(text)

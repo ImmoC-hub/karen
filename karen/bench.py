@@ -11,10 +11,10 @@ import statistics
 import sys
 import time
 
-from . import tools  # noqa: F401  (도구 등록)
+from . import guard, tools  # noqa: F401  (도구 등록)
 from .config import load_config
 from .router import OllamaRouter, Router, make_router
-from .tools.organize_files import resolve_course
+from .tools.organize_files import resolve_course, resolve_course_fuzzy
 
 # (문장, 기대 도구 or None, 기대 인자)
 CASES: list[tuple[str, str | None, dict]] = [
@@ -25,14 +25,14 @@ CASES: list[tuple[str, str | None, dict]] = [
     ("방금 정리한거 취소해", "undo_organize", {}),
     ("사캠에서 알고리즘 자료 받아줘", "lms_download", {"course": "알고리즘"}),
     ("시프 13주차 강의자료 다운받아", "lms_download", {"course": "시스템프로그래밍", "week": 13}),
-    ("객설 자료 전부 다 받아줘", "lms_download", {"course": "객체지향설계", "all_weeks": True}),
+    ("객지설 자료 전부 다 받아줘", "lms_download", {"course": "객체지향설계", "all_weeks": True}),
     ("블개론 최신 강의자료 사캠에서", "lms_download", {"course": "블록체인개론"}),
     ("시스템 프로그래밍 자로 받아죠", "lms_download", {"course": "시스템프로그래밍"}),  # STT 오타
     ("블체프 12주차 강의 캡처 시작할게", "capture_lecture_week", {"course": "블록체인프로그래밍", "week": 12}),
     ("블체프 강의 틀어줘", "start_watch_lecture", {"course": "블록체인프로그래밍"}),
     ("시프 13주차 영상 캡처하면서 봐줘", "start_watch_lecture", {"course": "시스템프로그래밍", "week": 13}),
     ("강의 다 봤어?", "watch_lecture_status", {}),
-    ("시청 그만", "stop_watch_lecture", {}),
+    ("시청 그만", None, {}),
     ("내 스킬 뭐 있어", "list_skills", {}),
     ("앞으로 아침 루틴이라고 하면 알고리즘 자료 받고 다운로드 정리해줘", "save_skill", {}),
     ("수업준비 스킬 지워줘", "delete_skill", {"name": "수업준비"}),
@@ -73,7 +73,7 @@ def _args_ok(cfg, got: dict, want: dict, tool: str) -> bool:
     for k in CHECKED_KEYS:
         g, w = got.get(k), want.get(k)
         if k == "course" and g:
-            c = resolve_course(cfg, str(g))
+            c = resolve_course(cfg, str(g)) or resolve_course_fuzzy(cfg, str(g))
             g = c.name if c else g
         if w is None:
             if g not in (None, False, "", 0):
@@ -118,14 +118,14 @@ def main() -> None:
             printed_ctx_header = True
         t = time.time()
         try:
-            res = router.route(text, ctx)
+            res, run, _ = guard.decide(router, guard.fix_typos(text), ctx)
             err = ""
         except Exception as e:
-            res, err = None, f"{type(e).__name__}: {e}"
+            res, run, err = None, [], f"{type(e).__name__}: {e}"
         dt = time.time() - t
         lat.append(dt)
-        got_tool = res.calls[0].name if res and res.calls else None
-        got_args = res.calls[0].args if res and res.calls else {}
+        got_tool = run[0].name if run else None
+        got_args = run[0].args if run else {}
         t_ok = got_tool == want_tool
         a_ok = t_ok and (want_tool is None or _args_ok(cfg, got_args, want_args, want_tool))
         tool_ok += t_ok

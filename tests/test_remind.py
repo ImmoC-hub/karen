@@ -20,6 +20,7 @@ class Remind(unittest.TestCase):
         remind._shown.clear()
         self.addCleanup(remind._shown.clear)
         for p in (mock.patch.object(remind, "VIDEOS", Path(tmp.name) / "v.json"),
+                  mock.patch.object(remind, "QUIZZES", Path(tmp.name) / "q.json"),
                   mock.patch.object(remind, "STATE", Path(tmp.name) / "r.json"),
                   mock.patch.object(notion, "query_tasks", lambda f=None: self.tasks)):
             p.start()

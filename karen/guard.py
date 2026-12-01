@@ -105,17 +105,50 @@ def _week_said(week, text: str, context: str) -> bool:
     return week in numbers(text) or week in {n for m in re.finditer(r"\S+\s*주\s*차", context or "") for n in numbers(m.group())}
 
 
+# 받아쓰기에서 자주 나오는 오타 (다른 뜻으로 쓰일 수 있는 말은 앞뒤를 봄)
+_TYPOS = [(re.compile(a), b) for a, b in (
+    (r"[사싸](?:켐|캠|껨)(?!프|핑)", "사캠"), (r"쭈\s*차", "주차"), (r"캡[쳐져](?=$|[\s해하본])", "캡처"),
+    (r"(자료|자로|파일|강의자료)(.{0,12}?)\s바다\s*(줘|조|와|다)", r"\1\2 받아\3"),
+    (r"자로(?=\s*(?:전부|다|좀)?\s*(?:받아|내려|정리))", "자료"), (r"(스킬|루틴)\s*시래캐", r"\1 실행해"))]
+
+
+def fix_typos(text: str) -> str:
+    for pat, to in _TYPOS:
+        text = pat.sub(to, text or "")
+    return text
+
+
+def decide(router, text: str, context: str = ""):
+    """라우터 → 거르기. (라우터 결과, 실행할 호출, 먼저 물어볼 것). 벤치도 이걸로 잰다."""
+    result = router.route(text, context)
+    run, asks = check_calls(result.calls, text, context)
+    return result, run, asks
+
+
+STOP_WATCH = re.compile(r"(?:시청|강의|영상|인강|재생|동영상).*(?:그만|멈춰|멈추|중지|꺼|끄)")
+
+
+_STOP_END = re.compile(r"(?:시청|강의|영상|인강|재생|동영상).*(?:그만(?:\s*(?:틀어|봐|봐도\s*(?:돼|될\s*것\s*같아)|돌려|재생해?|꺼|해|하자))?"
+                       r"|멈춰|중지(?:해)?|꺼)\s*(?:줘|줄래|주라)?[\s.!~]*$")
+
+
 def check_calls(calls: list[Call], text: str, context: str = "") -> tuple[list[Call], list[tuple[Question, Call]]]:
     """(실행할 호출, 먼저 물어볼 것)."""
     run: list[Call] = []
     asks: list[tuple[Question, Call]] = []
     declined = _declined(text)
     for c in calls:
+        if c.name in ("start_watch_lecture", "watch_lecture_status") and _STOP_END.search(text):
+            continue  # '강의 그만 틀어', '시청 중지' (중지 도구는 없음)
+        if c.name == "start_watch_lecture" and STOP_WATCH.search(text) and not re.search(r"틀어|재생해|봐\s*줘|돌려", text):
+            continue  # '시청 그만'을 시작으로 잘못 고름
         if declined and c.name in _ACTIONS:
             continue
         if c.name in ("run_skill", "list_skills"):
             c = _fix_skill(c, text)
-        if c.name == "lms_download" and len(calls) == 1 and _TIDY.search(text) and not _FETCH.search(text):
+        if c.name == "lms_download" and all(x.name in ("lms_download", "organize_files") for x in calls) and _TIDY.search(text) and not _FETCH.search(text):
+            if any(x.name == "organize_files" for x in calls):  # 둘 다 골랐으면 내려받기만 뺌
+                continue
             c = Call("organize_files", {k: v for k, v in c.args.items() if k == "course"})
         if c.name == "lms_download" and c.args.get("all_weeks") and not _ALL.search(re.sub(r"(?:모든|전체|전)\s*과목", "", text))                 and not (_AGAIN.search(text) and _ALL.search(context or "")):
             args = {k: v for k, v in c.args.items() if k != "all_weeks"}

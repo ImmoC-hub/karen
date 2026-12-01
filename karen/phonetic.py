@@ -34,6 +34,47 @@ def english(s: str) -> str:
     return _squeeze("".join(ch if ch == "N" else _ENG.get(ch, "") for ch in s))
 
 
+_V = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
+_SAME_V = {"ㅔ": "ㅐ", "ㅖ": "ㅐ", "ㅒ": "ㅐ", "ㅙ": "ㅚ", "ㅞ": "ㅚ"}  # 소리가 같아 자주 바뀌는 모음
+_LETTER = set("kndlmbsjhN")
+
+
+def sounds(s: str) -> str:
+    """자모로 풀되 된소리·거센소리와 애/에를 합침: '컴꾸' = '껌구' = '컴구'."""
+    out = ""
+    for ch in s.lower():
+        i = ord(ch) - 0xAC00
+        if 0 <= i < 11172:
+            v = _V[i // 28 % 21]
+            out += _LEAD[i // 588] + _SAME_V.get(v, v) + _TAIL[i % 28]
+        elif ch.isalnum():
+            out += ch
+    return out
+
+
+def _distance(a: str, b: str) -> int:
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        prev, row[0] = row[0], i
+        for j, y in enumerate(b, 1):
+            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (x != y))
+    return row[-1]
+
+
+def sound_gap(said: str, name: str) -> int | None:
+    """소리가 얼마나 다른지 (0 = 같음). 비슷하다고 볼 수 없으면 None. 짧은 말은 자음이 모두 같을 때만."""
+    if len(said) < 2 or len(name) < 2:
+        return None
+    a, b = sounds(said), sounds(name)
+    if a == b:
+        return 0
+    d = _distance(a, b)
+    if len(b) < 6:
+        same = [c for c in a if c in _LETTER] == [c for c in b if c in _LETTER]
+        return d if d == 1 and same else None
+    return d if d <= max(1, len(b) // 5) else None
+
+
 def respell(text: str, title: str) -> str:
     """text의 한글 낱말 중 title의 영어 낱말과 소리가 같은 것을 그 영어로 바꾼다. ('멀록 랩'처럼 띄어도 됨)"""
     names = {sk: w for w in re.findall(r"[A-Za-z]{3,}", title or "") if len(sk := english(w)) >= 3}

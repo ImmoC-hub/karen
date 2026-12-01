@@ -117,6 +117,36 @@ def _period_end(text: str) -> str:
         return ""
 
 
+_QUIZ_BADGE = re.compile(r"시험|퀴즈|quiz|exam", re.I)
+QUIZ_SAMPLE = ROOT / "data" / "lms_quiz_sample.json"  # 시험/퀴즈 목록 응답 견본 (아직 꼴을 몰라서 모아 둠)
+
+
+def quiz_rows(rows: list[dict], now: datetime) -> list[dict]:
+    """강의수강 행 중 마감이 남은 미완료 시험·퀴즈. 항목은 열지 않는다 (응시가 시작될 수 있음)."""
+    out = []
+    for r in rows:
+        end = _period_end(r["text"])
+        if r["id"] and r["state"] != "F" and _QUIZ_BADGE.search(r["badge"]) and end and datetime.fromisoformat(end) >= now:
+            week = f"{r['week']}주차 " if r.get("week") else ""
+            out.append({"id": r["id"], "title": f"{week}{r['badge']} · {r['title']}", "due": end})
+    return out
+
+
+NOTICES = ROOT / "data" / "lms_notices.json"  # 최근 공지 100개 (클로드가 읽음)
+
+
+def save_notice(course: str, n: dict) -> None:
+    try:
+        rows = json.loads(NOTICES.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        rows = []
+    rows.append({"course": course, "title": n["title"], "date": n["date"], "summary": n["summary"]})
+    try:
+        NOTICES.write_text(json.dumps(rows[-100:], ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _menu(page, path: str):
     return lambda: page.locator(f"a[href='{path}']").first.click()
 
@@ -223,6 +253,7 @@ class Checker:
         self._section(f, "과제", lambda: self._tasks(page, c, f, **ctx))
         self._section(f, "자료 받기", lambda: self._fetch_all(page, c, f, have, seen))
         self._section(f, "공지", lambda: self._notices(page, c, f, **ctx))
+        self._quiz_sample(page, c)
         self._section(f, "자료 완료 처리", lambda: self._complete(page, c, f, have, seen))
 
     def _videos(self, page, c: Course, f: Found, cdir: Path, have: LocalFiles, seen: dict, first_run: bool, now: datetime) -> None:
@@ -237,6 +268,7 @@ class Checker:
         todo, _ = list_videos(page)
         f.unwatched = len(todo)
         remind.save_videos(c.name, todo)
+        remind.save_quizzes(c.name, quiz_rows(rows, now))
         self._undone = [(r["id"], r["title"], _period_end(r["text"])) for r in rows
                         if r["badge"] == "자료" and r["id"] and r["state"] != "F"]
         for r in rows:
@@ -321,7 +353,19 @@ class Checker:
                 "writer": n.get("writeruser_name", ""), "url": url,
                 "summary": summarize(n.get("boarditem_title", ""), content, self.cfg) if content else "(본문을 못 읽음)",
             })
+            save_notice(c.name, f.notices[-1])
             page.go_back(wait_until="domcontentloaded")
+
+    def _quiz_sample(self, page, c: Course) -> None:
+        """시험/퀴즈 '목록' 화면의 응답을 견본으로 한 번 저장한다. 실패해도 사캠 확인에는 영향 없음."""
+        if self._stop.is_set() or QUIZ_SAMPLE.exists():
+            return
+        try:
+            body = _grab(page, lambda u: "/api/v1/exam" in u, _menu(page, "/std/exam"), timeout=8_000)
+            if isinstance(body, dict) and body.get("list"):
+                QUIZ_SAMPLE.write_text(json.dumps({"course": c.name, "body": body}, ensure_ascii=False, indent=1), encoding="utf-8")
+        except Exception as e:
+            print(f"(시험/퀴즈 목록 견본 못 읽음: {type(e).__name__})", flush=True)
 
     def _section(self, f: Found, label: str, fn) -> None:
         if self._stop.is_set():

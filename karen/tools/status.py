@@ -9,7 +9,9 @@ def busy() -> bool:
     from . import lms_check
     from .lecture_watch import is_watching, week_capture
 
-    return bool(lms_check.active() or is_watching() or week_capture.active())
+    from .. import claude_ask
+
+    return bool(lms_check.active() or is_watching() or week_capture.active() or claude_ask.active())
 
 
 def doing() -> str:
@@ -39,6 +41,10 @@ def lines() -> list[str]:
     k = week_capture.active()
     if k:
         out.append(k.status())
+    from .. import claude_ask
+
+    if claude_ask.active():
+        out.append("클로드에게 물어보는 중")
     return out
 
 

@@ -1,7 +1,7 @@
 """마감 알림: 노션 할 일 중 마감이 내일까지인 것을 (전날 아침부터) 캐런 창에 글자로 알린다 (말하지 않음).
 
 사용자가 닫거나 새 명령을 할 때까지 떠 있고, 그때 비로소 '알림'으로 기록한다 (못 보고 꺼졌으면 다음에 다시 뜸).
-볼 영상 마감은 마지막 사캠 확인 때 본 것(data/lms_due.json)을 쓴다.
+볼 영상·시험/퀴즈 마감은 마지막 사캠 확인 때 본 것(data/lms_due.json, lms_quiz.json)을 쓴다.
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import traceback
 from .config import ROOT
 
 VIDEOS = ROOT / "data" / "lms_due.json"  # {과목: [{id, title, due}]} 사캠 확인이 적어 둔 볼 영상
+QUIZZES = ROOT / "data" / "lms_quiz.json"  # {과목: [{id, title, due}]} 사캠 확인이 적어 둔 시험·퀴즈
 _lock = threading.Lock()
 _shown: dict[str, str] = {}  # 지금 창에 떠 있고 아직 확인 안 한 것
 STATE = ROOT / "data" / "reminded.json"  # 이미 알린 것 {할 일 id: 마감}. 마감이 바뀌면 다시 알림
@@ -61,9 +62,9 @@ def _load() -> dict[str, str]:
         return {}
 
 
-def _videos() -> dict[str, list[dict]]:
+def _videos(path=None) -> dict[str, list[dict]]:
     try:
-        d = json.loads(VIDEOS.read_text(encoding="utf-8"))
+        d = json.loads((path or VIDEOS).read_text(encoding="utf-8"))
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -100,6 +101,19 @@ def video_tasks() -> list[dict]:
         return [{**v, "id": f"video|{c}|{v['id']}", "status": "할 일"} for c, vs in _videos().items() for v in vs]
 
 
+def save_quizzes(course: str, rows: list[dict]) -> None:
+    """사캠 확인에서 본 시험·퀴즈 (아직 완료가 아닌 것). rows: [{id, title, due}]"""
+    with _lock:
+        d = _videos(QUIZZES)
+        d[course] = [{**r, "title": f"{course} {r['title']}"} for r in rows]
+        _write(QUIZZES, d)
+
+
+def quiz_tasks() -> list[dict]:
+    with _lock:
+        return [{**q, "id": f"quiz|{c}|{q['id']}", "status": "할 일"} for c, qs in _videos(QUIZZES).items() for q in qs]
+
+
 def acknowledge() -> None:
     """떠 있던 알림을 사용자가 확인함 → 다시 안 알림."""
     with _lock:
@@ -113,7 +127,7 @@ def check(show, now: dt.datetime | None = None, hours: float = 24) -> list[dict]
     from . import notion
 
     now = now or dt.datetime.now()
-    tasks = notion.query_tasks({"property": "상태", "status": {"does_not_equal": "완료"}}) + video_tasks()
+    tasks = notion.query_tasks({"property": "상태", "status": {"does_not_equal": "완료"}}) + video_tasks() + quiz_tasks()
     with _lock:
         soon = due_soon(tasks, _load(), now, hours)
         new = [t for t in soon if _shown.get(t["id"]) != t["due"]]

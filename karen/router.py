@@ -291,7 +291,7 @@ class OllamaRouter:
         if not msgs or msgs[-1] != {"role": "user", "content": text}:
             msgs.append({"role": "user", "content": text})
         self.last_retry = False
-        if self.chat_style != "v2":
+        if self.chat_style not in ("v2", "v3"):
             msg = self._chat_api({
                 "model": self.chat_model,
                 "messages": [{"role": "system", "content": persona()}] + msgs,
@@ -299,10 +299,11 @@ class OllamaRouter:
             })
             return clean_reply(msg.get("content") or "")
 
-        from .chat_style import PERSONA_V2, fewshot_messages, reply_problems, trim_incomplete
+        from .chat_style import PERSONA_V2, PERSONA_V3, fewshot_messages, reply_problems, trim_incomplete
 
-        system = PERSONA_V2.format(now=_now_text(), skills=_skills_text(), profile=_profile_text())
-        payload_msgs = [{"role": "system", "content": system}] + fewshot_messages() + msgs
+        style = self.chat_style
+        system = (PERSONA_V3 if style == "v3" else PERSONA_V2).format(now=_now_text(), skills=_skills_text(), profile=_profile_text())
+        payload_msgs = [{"role": "system", "content": system}] + fewshot_messages(style) + msgs
 
         def once(temp: float) -> str:
             m = self._chat_api({"model": self.chat_model, "messages": payload_msgs,
@@ -310,11 +311,11 @@ class OllamaRouter:
             return trim_incomplete(clean_reply(m.get("content") or ""))
 
         reply = once(0.4)
-        bad = reply_problems(reply)
+        bad = reply_problems(reply, style)
         if bad:  # 규칙에 걸리면 한 번만 더 (더 낮은 온도로), 덜 걸리는 쪽을 씀
             self.last_retry = True
             again = once(0.2)
-            if len(reply_problems(again)) < len(bad):
+            if len(reply_problems(again, style)) < len(bad):
                 reply = again
         return reply
 

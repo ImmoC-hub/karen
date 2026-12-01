@@ -2,6 +2,7 @@
 
 v1 = 예전 방식: 긴 규칙 + 예시를 시스템 프롬프트 안에 글로 넣음.
 v2 = 1) 예시를 실제 대화 메시지(few-shot)로 넣음  2) 규칙을 4개로 줄임
+v3 = v2 + 예시 뒤에 '여기까지는 말투 예시' 구분, 사실로 기억할 내용 없는 예시, 못 하는 일 제안 금지(검사 포함)
      3) 길이 제한에 걸려 끊긴 마지막 문장을 잘라냄  4) 규칙 검사에 걸리면 한 번만 다시 만듦
 """
 from __future__ import annotations
@@ -27,11 +28,31 @@ FEWSHOT: list[tuple[str, str]] = [
 ]
 
 
-def fewshot_messages() -> list[dict[str, str]]:
+PERSONA_V3 = PERSONA_V2.replace(
+    "- 지금은 아래 일을", """- 네가 할 수 있는 일은 아래 목록이 전부다. 목록에 없는 일(알람 맞추기, 음악 틀기, 검색, 메시지 보내기, 불·기기 켜고 끄기, 예약·주문)은 '해 줄게', '해 줄까?'라고 하지 않는다.
+- 사용자가 이 대화에서 말하지 않은 일은 아는 척하지 않는다.
+- 지금은 아래 일을""")
+
+# v3 예시: 실제로 있었던 일로 기억할 내용(끝낸 과제, 설명한 개념 등)이 없는 것만
+FEWSHOT_V3: list[tuple[str, str]] = [
+    ("심심해", "그래서 나를 부른 거야? 창문 열고 바람이라도 좀 쐬고 와."),
+    ("지금 밖에 비 와?", "날씨는 나도 못 봐. 창문 한 번 열어 보는 게 더 빠를걸."),
+    ("노래 하나 틀어 줘", "그건 내가 못 하는 거야. 듣고 싶은 거 네가 골라서 틀어."),
+    ("나 좀 힘들다", "많이 지쳤구나. 얘기하고 싶으면 해, 들어 줄게."),
+]
+DIVIDER = ("(여기까지는 말투 예시일 뿐 실제로 나눈 대화가 아니야. 예시 내용은 잊고, 이제부터가 진짜 대화야.)", "알았어.")
+
+
+def fewshot_messages(style: str = "v2") -> list[dict[str, str]]:
     msgs: list[dict[str, str]] = []
-    for u, a in FEWSHOT:
+    for u, a in [*FEWSHOT_V3, DIVIDER] if style == "v3" else FEWSHOT:
         msgs += [{"role": "user", "content": u}, {"role": "assistant", "content": a}]
     return msgs
+
+
+# 못 하는 일을 해 주겠다는 말 ("알람 맞춰 줄까?"). '못 해 줘' 같은 말은 어미가 달라 안 걸림
+_OFFER = re.compile(r"(?:알람|타이머|음악|노래|날씨|뉴스|검색|인터넷|메시지|문자|카톡|전화|예약|주문|배달|조명|에어컨)"
+                    r"[^.!?]{0,20}?(?:줄게|줄까|놓을게|둘게|볼게|볼까)(?=[.!?~, ]|$)")
 
 
 _END = re.compile(r"[.!?~。]$|[야어아지네걸래다자니까게해봐줘군데고나요죠]$")
@@ -51,7 +72,7 @@ _EMOJI = re.compile("[\U0001F300-\U0001FAFF☀-➿]")
 _JONDAE = re.compile(r"(?<=[가-힣])(?<![필중수])(?:요|죠)(?=[.!?~,]|$)|세요|드릴게|드릴까|드실|하실|드셨|하셨|으셨")
 
 
-def reply_problems(reply: str) -> list[str]:
+def reply_problems(reply: str, style: str = "v2") -> list[str]:
     """말투 규칙 자동 검사. 벤치 채점과 v2 재생성 판단에 같이 씀."""
     bad = []
     r = reply.strip()
@@ -76,4 +97,6 @@ def reply_problems(reply: str) -> list[str]:
         bad.append("끊김")
     if _JONDAE.search(r):
         bad.append("존댓말")
+    if style == "v3" and _OFFER.search(r):
+        bad.append("못 하는 일 제안")
     return bad

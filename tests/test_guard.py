@@ -75,7 +75,6 @@ class Guard(unittest.TestCase):
                      "나중에 볼 거니까 컴구 자료 받아 놔", "까먹지 말고 컴구 자료 받아", "컴구 자료 받아"):
             with self.subTest(text):
                 self.assertEqual(self.names(text, ("lms_download", {"course": "컴구"}))[0], [("lms_download", {"course": "컴구"})])
-        self.assertEqual(self.names("강의 틀지 마", ("stop_watch_lecture", {}))[0], [("stop_watch_lecture", {})])
 
     def test_declined_goes_to_chat(self):
         router = mock.Mock()
@@ -91,6 +90,9 @@ class Guard(unittest.TestCase):
         for text in ("알고리즘 자료 다운로드에서 정리해줘", "알고리즘 다운받은 거 정리", "알고리즘 자료 폴더로 옮겨"):
             with self.subTest(text):
                 self.assertEqual(self.names(text, dl)[0], [("organize_files", {"course": "알고리즘"})])
+        both = [("lms_download", {"course": "알고리즘"}), ("organize_files", {"course": "알고리즘"})]  # 실제 모델은 둘 다 부름
+        self.assertEqual(self.names("알고리즘 자료 다운로드에서 정리해줘", *both)[0], both[1:])
+        self.assertEqual(self.names("알고리즘 자료 받아서 정리해줘", *both)[0], both)
         for text in ("알고리즘 자료 받아서 정리해줘", "사캠 자료 정리해서 다 내려줘"):
             with self.subTest(text):
                 self.assertEqual(self.names(text, dl)[0][0][0], "lms_download")

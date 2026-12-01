@@ -7,10 +7,10 @@ import threading
 import time
 import traceback
 
-from . import ask, convo, errors, guard, history, io, ollama, registry, remind, skills, tools  # noqa: F401  (tools import = 도구 등록)
+from . import ask, bridge, claude_ask, convo, errors, guard, history, io, ollama, registry, remind, skills, talklog, tools  # noqa: F401  (tools import = 도구 등록)
 from .config import load_config
 from .registry import ToolResult
-from .router import make_router
+from .router import Call, make_router
 
 
 def _exec(tool, call, **extra) -> ToolResult:
@@ -78,7 +78,7 @@ def answer(text: str) -> bool:
     if got == "cancel":
         ask.clear()
         convo.add("assistant", f"[{q.call.name} 취소됨]")
-        io.say("알았어, 그대로 둘게.")
+        io.say("알았어." if q.call.name == claude_ask.ASK else "알았어, 그대로 둘게.")
     elif got in ("range", "both"):
         head = "한 번에 하나만 골라 줘." if got == "both" else f"{len(q.options)}번까지밖에 없는데?"
         ask.replace(q)  # 기다리는 시간을 다시 셈
@@ -88,6 +88,9 @@ def answer(text: str) -> bool:
         io.say(ask.current().text)
     else:
         nxt = ask.done()
+        if q.call.name == claude_ask.ASK:
+            ask_claude(**q.call.args)
+            return True
         run_calls([type(q.call)(q.call.name, {**q.call.args, **q.options[got]})])
         if nxt:
             io.say(nxt.text)
@@ -95,39 +98,132 @@ def answer(text: str) -> bool:
 
 
 def handle(router, text: str) -> None:
+    """한 말을 처리하고 대화 기록(talklog)에 한 줄 남긴다."""
+    note: dict = {"heard": text}
+    t0 = time.time()
+    try:
+        _handle(router, text, note)
+    except Exception as e:
+        note["error"] = f"{type(e).__name__}: {e}"[:200]
+        raise
+    finally:
+        talklog.record(**note, secs=round(time.time() - t0, 1))
+
+
+def _names(calls) -> list[dict]:
+    return [{"tool": c.name, "args": c.args} for c in calls]
+
+
+def _handle(router, text: str, note: dict) -> None:
     context = convo.context_text()  # 이번 말을 넣기 전의 최근 대화 (라우터 참고용)
+    fixed = guard.fix_typos(text)
+    if fixed != text:
+        text = note["text"] = fixed
+    if ask.current() is None and claude_ask.is_cancel(text):
+        claude_ask.cancel()
+        note.update(via="claude", reply="알았어, 그만 물어볼게.")
+        io.say(note["reply"])
+        return
     convo.add("user", text)
     from . import quick
 
     fast = quick.match_text(text)  # 0) '컴구 13주차 캡처' 같은 정해진 꼴: LLM 안 거침
     if fast:
+        note.update(via="quick", run=_names(fast))
         ask.clear()
         run_calls(fast)
         return
     sk = skills.match_trigger(text)  # 1) 로컬 트리거: LLM 안 거침
     if sk is not None:
+        note.update(via="skill", run=_names(sk.steps))
         ask.clear()
         io.say(f"'{sk.name}' 시작할게. ⚡ {len(sk.steps)}단계")
         run_calls(sk.steps)
         return
-    if answer(text):  # '어느 거?'에 대한 답
+    cq = claude_ask.question(text)
+    if cq is not None:  # '클로드한테 물어봐': 그 질문만 밖으로 보냄
+        ask.clear()
+        ask_claude(cq, note)
         return
-    result = router.route(text, context)  # 2) 작업이면 LLM이 도구 선택 (도구 묶음이면 2단계)
-    if result.calls:
-        calls, asks = guard.check_calls(result.calls, text, context)  # 지어낸 인자·안 시킨 일 거르기
-        if not calls and not asks:  # 하지 말라거나 나중에 하겠다는 말 → 대화
-            chat(router, text, "알았어, 안 할게.")
-            return
+    q = ask.current()
+    if answer(text):  # '어느 거?'에 대한 답
+        note.update(via="answer", question=q.text[:200] if q else None)
+        return
+    if claude_ask.is_follow(text):  # 클로드가 답한 지 얼마 안 됨: '더 자세히', '왜?'
+        q2, msgs = claude_ask.follow_up(text)
+        ask_claude(q2, note, messages=msgs)
+        return
+    result, calls, asks = guard.decide(router, text, context)  # 2) LLM이 도구 선택 → 지어낸 인자·안 시킨 일 거르기
+    note.update(via="router", picked=_names(result.calls), run=_names(calls), asked=[q.text for q, _ in asks])
+    if calls or asks:
         run_calls(calls)
         for q, call in asks:
             if ask.push(q, call):
                 convo.add("assistant", q.text)
                 io.say(q.text)
         return
-    chat(router, text, result.message)  # 3) 도구가 필요 없는 말 → 대화
+    if guard.STOP_WATCH.search(text) and tools.lecture_watch.is_watching():
+        note["reply"] = "시청은 내가 못 멈춰. 강의 크롬 창을 닫으면 끝나."
+        convo.add("assistant", note["reply"])
+        io.say(note["reply"])
+        return
+    # 3) 도구가 필요 없는 말 → 대화
+    note["reply"] = chat(router, text, "알았어, 안 할게." if result.calls else result.message)
+    more = None if result.calls else claude_ask.offer(text, note["reply"])
+    if more:
+        note["offered"] = True
+        offer_claude(text, more)
 
 
-def chat(router, text: str, fallback: str = "") -> None:
+def ask_claude(q: str, note: dict | None = None, sure: bool = False, messages: list | None = None) -> None:
+    """내 클로드 코드에 뒤에서 물어봄. 답이 오면 두 문장만 읽고 전체는 '자세히 보기'로."""
+    note = {} if note is None else note
+    note["via"] = "claude"
+
+    def tell(text: str) -> None:
+        note["reply"] = text
+        convo.add("assistant", text)
+        io.say(text)
+
+    if messages is None:
+        messages = convo.messages()
+        q = q or claude_ask.previous(messages) or ""
+    if not q:
+        tell("뭘 물어볼까? '클로드한테 TCP가 뭔지 물어봐'처럼 말해 줘.")
+        return
+    note["claude_q"] = q
+    if claude_ask.active():
+        tell("지금 하나 물어보는 중이야. 그만두려면 '취소'라고 해.")
+        return
+    cfg = load_config()
+    if not sure and claude_ask.over_limit(cfg):
+        offer_claude(q, "오늘은 클로드한테 많이 물었어. 그래도 물어볼까?", sure=True, messages=messages)
+        return
+
+    def on_done(reply: str, error: Exception | None) -> None:
+        if error is not None:
+            talklog.record(via="claude_reply", claude_q=q, error=f"{type(error).__name__}: {error}"[:200])
+            convo.add("assistant", "[클로드에게 물어보기 실패]")
+            io.error(str(error) if isinstance(error, claude_ask.AskError) else "클로드한테 못 물어봤어.",
+                     None if isinstance(error, claude_ask.AskError) else error)
+            return
+        talklog.record(via="claude_reply", claude_q=q, reply=reply)
+        convo.add("assistant", claude_ask.short(reply))
+        io.say("클로드: " + claude_ask.short(reply))
+        io.emit("doc", claude_ask.doc(q, reply))
+
+    if claude_ask.start(q, cfg, messages, on_done):
+        io.say("클로드한테 물어볼게.")
+
+
+def offer_claude(q: str, text: str, sure: bool = False, messages: list | None = None) -> None:
+    call = Call(claude_ask.ASK, {"q": q, "sure": sure, "messages": messages})
+    if ask.push(ask.Question(text, [{}], claude_ask.accept), call):
+        convo.add("assistant", text)
+        io.say(text)
+
+
+def chat(router, text: str, fallback: str = "") -> str:
     from . import greeting
 
     try:
@@ -138,6 +234,7 @@ def chat(router, text: str, fallback: str = "") -> None:
     reply = reply or fallback or "응? 잘 못 알아들었어. 한 번만 다시 말해 줘."
     convo.add("assistant", reply)  # 앞에 붙는 한마디는 대화 기억에 안 넣음
     io.say(greeting.busy_talk(text, reply))
+    return reply
 
 
 def loop(router, hint: str = "") -> None:
@@ -154,17 +251,19 @@ def loop(router, hint: str = "") -> None:
             break
         if text:
             try:
-                if isinstance(text, list):  # 빠른 실행: LLM 없이 바로
-                    ask.clear()
-                    run_calls(text)
-                else:
-                    handle(router, text)
+                with bridge.user_turn():  # 클로드가 시킨 일과 겹치지 않게
+                    if isinstance(text, list):  # 빠른 실행: LLM 없이 바로
+                        ask.clear()
+                        run_calls(text)
+                    else:
+                        handle(router, text)
             except Exception as e:  # 한 명령이 실패해도 Karen은 계속 듣기
                 traceback.print_exc()
                 io.error("앗, 처리하다가 문제가 생겼어.", e)
 
 
 def shutdown() -> None:
+    claude_ask.cancel()
     for left in (tools.lms_check.shutdown(), tools.lecture_watch.week_capture.stop(), tools.lecture_watch.shutdown()):
         if left:
             io.say(left)
@@ -247,6 +346,12 @@ def gui_main(cfg, args) -> None:
         io._log(text)
         gui.post("notice", text)
 
+    def remote_show(text: str) -> None:  # 클로드가 시킨 일: 말하지 않고 창에 글자로만
+        io._log(text)
+        io.emit("say", text)
+
+    executor = bridge.Executor(gui.confirm_remote, remote_show,
+                               lambda: gui.state == "idle" and not gui.pending and "voice" in ctx)
     gui.on_notice_seen = remind.acknowledge
 
     def worker() -> None:
@@ -258,6 +363,11 @@ def gui_main(cfg, args) -> None:
             voice = ctx["voice"] = VoiceInput(cfg, wake=not args.no_wake, inbox=inbox, on_toggle=toggle_off,
                                                 on_text=open_detail)
             io.listen = voice.listen
+            try:
+                bridge.serve(executor.handle)
+            except Exception:  # 통로가 안 열려도 캐런은 그대로 동작
+                traceback.print_exc()
+            threading.Thread(target=claude_ask.check_login, args=(cfg,), daemon=True).start()
             remind.start(cfg, notice, lambda: gui.state == "idle" and not gui.pending and winutil.idle_seconds() < 60)
             router = make_router(cfg, args.backend)
             if hasattr(router, "warm"):  # 로컬 모델: Ollama를 켜 두고, 부르면 미리 데움

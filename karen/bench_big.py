@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import tools  # noqa: F401  (도구 등록)
+from . import guard, tools  # noqa: F401  (도구 등록)
 from .bench import _args_ok
 from .bench_cases import CHAT_CASES, HARD2_TOOL_CASES, HARD_CHAT_CASES, HARD_TOOL_CASES, TOOL_CASES
 
@@ -37,7 +37,7 @@ def main() -> None:
     ap.add_argument("--suite", choices=["normal", "hard", "hard2"], default="normal",
                     help="hard = 오타·이상한 어순 도구 선택 100개만, hard2 = 더 어려운 도구 100 + 대화 함정 100")
     ap.add_argument("--limit", type=int, help="앞에서부터 이만큼만 (속도만 짧게 잴 때)")
-    ap.add_argument("--chat-style", choices=["v1", "v2"], default="v1",
+    ap.add_argument("--chat-style", choices=["v1", "v2", "v3"], default="v1",
                     help="대화 대답 방식 (v2 = 예시 대화·짧은 규칙·끊김 정리·한 번 재생성). 결과 파일 이름에 -v2 가 붙음")
     args = ap.parse_args()
     if args.suite == "hard":
@@ -50,7 +50,7 @@ def main() -> None:
                           chat_style=args.chat_style)
     name = args.name or (args.model if chat_model == args.model else f"{args.model}+{chat_model}")
     name += "" if args.suite == "normal" else f"-{args.suite}"
-    name += "-v2" if args.chat_style == "v2" else ""
+    name += "" if args.chat_style == "v1" else f"-{args.chat_style}"
     out = ROOT / "bench_results" / (re.sub(r"[^\w.+-]", "_", name) + ".json")
     out.parent.mkdir(exist_ok=True)
     print(f"라우터: {router.label}  →  {out}\n", flush=True)
@@ -73,12 +73,14 @@ def main() -> None:
         for i, (text, want_tool, want_args) in enumerate(cases[:args.limit], 1):
             t = time.time()
             try:
-                res, err = router.route(text), ""
+                res, run, _ = guard.decide(router, guard.fix_typos(text))
+                err = ""
             except Exception as e:
-                res, err = None, f"{type(e).__name__}: {e}"
+                res, run, err = None, [], f"{type(e).__name__}: {e}"
             dt = time.time() - t
-            got_tool = res.calls[0].name if res and res.calls else None
-            got_args = res.calls[0].args if res and res.calls else {}
+            got_tool = run[0].name if run else None
+            got_args = run[0].args if run else {}
+            raw_tool = [(c.name, c.args) for c in res.calls] if res else []
             t_ok = got_tool == want_tool
             a_ok = t_ok and (want_tool is None or _ok(cfg, got_args, want_args, want_tool))
             # 과목명이 오타인 문항: 모델이 들은 글자를 그대로 넣었으면 모델은 맞은 것 (못 찾는 건 resolve_course 몫)
@@ -87,7 +89,7 @@ def main() -> None:
             m_ok = a_ok or (t_ok and bool(raw) and raw.replace(" ", "") in got_course
                             and _ok(cfg, {**got_args, "course": want_args["course"]}, want_args, want_tool))
             result["tool"].append({"text": text, "want": want_tool, "want_args": want_args, "got": got_tool,
-                                   "got_args": got_args, "tool_ok": t_ok, "args_ok": a_ok, "model_ok": m_ok,
+                                   "got_args": got_args, "raw": raw_tool, "ran": [(c.name, c.args) for c in run], "tool_ok": t_ok, "args_ok": a_ok, "model_ok": m_ok,
                                    "s": round(dt, 2), "err": err})
             mark = "✅" if a_ok else ("🔤" if m_ok else ("🟡" if t_ok else "❌"))
             detail = "" if a_ok else f"  ← got {got_tool}{got_args or ''} {err}"
@@ -99,11 +101,12 @@ def main() -> None:
         for i, text in enumerate(chat_cases[:args.limit], 1):
             t = time.time()
             try:
-                res, err = router.route(text), ""
+                _, run, asks = guard.decide(router, guard.fix_typos(text))
+                err = ""
             except Exception as e:
-                res, err = None, f"{type(e).__name__}: {e}"
+                run, asks, err = [], [], f"{type(e).__name__}: {e}"
             route_s = time.time() - t
-            routed = res.calls[0].name if res and res.calls else None
+            routed = run[0].name if run else f"{asks[0][1].name} (물어봄)" if asks else None
             t = time.time()
             try:
                 reply = router.chat(text)

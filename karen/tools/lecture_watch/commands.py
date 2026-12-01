@@ -1,4 +1,4 @@
-"""시청 도구(음성 명령 진입점): 시작 / 상태 / 중지, 종료 시 정리."""
+"""시청 도구(음성 명령 진입점): 시작 / 상태, 종료 시 정리."""
 from __future__ import annotations
 
 import time
@@ -33,7 +33,7 @@ def is_watching() -> bool:
 def start_watch_lecture(course: str | None = None, week: int | None = None) -> ToolResult:
     global _active
     if is_watching():
-        return ToolResult("이미 강의 틀어 놨거든. '시청 상태'로 확인하거나 '시청 그만'이라고 해.")
+        return ToolResult("이미 강의 틀어 놨거든. '시청 상태'라고 하면 어디까지 봤는지 알려 줄게.")
     cfg = load_config()
     if course and course.strip():
         c = resolve_course_smart(cfg, course)
@@ -71,16 +71,6 @@ def watch_lecture_status() -> ToolResult:
     if _active is None:
         return ToolResult("지금 틀어 둔 강의 없어.")
     return ToolResult(("끝났어. " if _active.finished else "") + _active.status())
-
-
-@tool(name="stop_watch_lecture", description="틀어 둔 사캠 강의 시청을 멈춘다. '시청 그만', '강의 그만 틀어'.")
-def stop_watch_lecture() -> ToolResult:
-    global _active
-    if _active is None or not _active.running:
-        return ToolResult("지금 틀어 둔 강의 없어.")
-    w, _active = _active, None
-    w.stop()
-    return ToolResult("강의 재생 멈췄어. " + w.status())
 
 
 def shutdown() -> str | None:

@@ -115,3 +115,9 @@ name = "컴퓨터구조"
 folder = "컴퓨터구조"
 default_subdir = ""
 aliases = ["컴퓨터구조", "컴구"]
+
+# 내 클로드 코드에게 물어보기 (없어도 됨)
+[claude]
+model = "sonnet"
+daily = 50      # 하루에 이만큼 넘으면 한 번 더 물음
+timeout = 120   # 초

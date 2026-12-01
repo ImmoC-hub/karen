@@ -15,7 +15,7 @@ MAX_BYTES = 1_000_000
 KEEP_LINES = 1000
 
 
-def record(tool: str, args: dict, ok: bool, text: str, secs: float) -> None:
+def record(tool: str, args: dict, ok: bool, text: str, secs: float, by: str | None = None) -> None:
     row = {
         "time": time.strftime("%Y-%m-%d %H:%M:%S"),
         "tool": tool,
@@ -24,6 +24,8 @@ def record(tool: str, args: dict, ok: bool, text: str, secs: float) -> None:
         "secs": round(secs, 1),
         "text": (text or "")[:500],
     }
+    if by:
+        row["by"] = by  # 클로드가 시킨 일
     try:
         LOG.parent.mkdir(parents=True, exist_ok=True)
         if LOG.exists() and LOG.stat().st_size > MAX_BYTES:

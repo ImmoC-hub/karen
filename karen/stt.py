@@ -133,7 +133,7 @@ class Transcriber:
         self.terms = list(dict.fromkeys(words))
         self.prompt = (
             "다운로드 폴더 강의자료 정리, 취소, 사캠 자료 받아줘, 캡처 시작, 캡처 끝, "
-            "강의 틀어줘, 영상 봐줘, 시청 상태, 시청 그만, 주차, "
+            "강의 틀어줘, 영상 봐줘, 시청 상태, 주차, "
         ) + ", ".join(self.terms)
 
     def _load(self):

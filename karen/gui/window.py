@@ -138,6 +138,20 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
         ev.wait()
         return box.get("ok", False)
 
+    def confirm_remote(self, question: str, timeout: float, cancel: threading.Event) -> bool | None:
+        """클로드가 시킨 일의 확인. 말하지 않고, timeout초가 지나거나 cancel이 켜지면(내가 말함) None."""
+        ev, box = threading.Event(), {}
+        self.post("confirm", (question, ev, box))
+        end = time.time() + timeout
+        while time.time() < end and not cancel.is_set():
+            if ev.wait(0.1):
+                return box.get("ok", False)
+        if ev.is_set():
+            return box.get("ok", False)
+        box["closed"] = True  # 닫는 사이에 '예'를 눌러도 하지 않음
+        self.post("confirm_end", ev)
+        return None
+
     def run(self) -> None:
         self.root.after(30, self._tick)
         self.root.mainloop()
@@ -221,8 +235,13 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
             self.link = str(v or "")
             self.show()
             self.hide_at = max(self.hide_at, now + 20)
+        elif kind == "confirm_end":  # 시간이 지난 확인 창 닫기
+            if self.pending and self.pending[0] is v:
+                self._answer(False)
         elif kind == "confirm":
             question, ev, box = v
+            if box.get("closed"):
+                return
             if self.mode == "menu":
                 self.close_panel()
             self.pending = (ev, box)
