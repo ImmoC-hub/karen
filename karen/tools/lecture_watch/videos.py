@@ -23,6 +23,7 @@ class Video:
     total_min: int
     start: datetime
     end: datetime
+    no_attend: bool = False  # '출석 미반영' (교수님이 참고용으로 올렸을 수도, 보라고 올렸을 수도 있음)
 
 
 def _dt(y: str, mo: str, d: str, h: str, mi: str) -> datetime:
@@ -40,14 +41,15 @@ def list_videos(page, week: int | None = None, now: datetime | None = None,
             continue
         if week is not None and int(r["week"]) != week:
             continue
-        if skip_no_attend and "출석 미반영" in r["text"]:  # 출석에 안 들어가는 영상은 안 봐도 됨
+        no_attend = "출석 미반영" in r["text"]
+        if skip_no_attend and no_attend:  # 출석에 안 들어가는 영상은 안 봐도 됨
             continue
         m = _PERIOD.search(r["text"])
         if not m:
             continue
         start, end = _dt(*m.groups()[:5]), _dt(*m.groups()[5:])
         mins = _MINUTES.search(r["text"])
-        v = Video(r["id"], int(r["week"]), r["title"], int(mins.group(2)) if mins else 0, start, end)
+        v = Video(r["id"], int(r["week"]), r["title"], int(mins.group(2)) if mins else 0, start, end, no_attend)
         if now < start:
             skipped.append(f"{v.week}주차 {v.title} (기간 {start:%m/%d}부터)")
         elif now > end:

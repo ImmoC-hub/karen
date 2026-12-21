@@ -53,3 +53,38 @@ class Videos(unittest.TestCase):
     def test_period_edges(self):
         self.assertIn("볼것", self.ids(datetime(2026, 12, 6, 23, 59)))
         self.assertNotIn("볼것", self.ids(datetime(2026, 12, 7)))
+
+
+class NoAttendChoiceTest(unittest.TestCase):
+    """출석 미반영 영상: 다른 영상이 있으면 물어보고, 그것뿐이면 그냥 본다."""
+
+    def setUp(self):
+        from karen import io as kio
+        from karen.tools.lecture_watch.videos import Video
+        from karen.tools.lecture_watch.watcher import Watcher
+
+        self.kio, self.asked = kio, []
+        self._old = kio.confirm
+        self.w = Watcher.__new__(Watcher)
+        self.w.log = []
+        t = datetime(2026, 12, 1)
+        self.a = ("과목", Video("a", 1, "본강의", 10, t, t))
+        self.b = ("과목", Video("b", 1, "참고", 10, t, t, no_attend=True))
+
+    def tearDown(self):
+        self.kio.confirm = self._old
+
+    def run_with(self, plan, answer):
+        self.kio.confirm = lambda q: (self.asked.append(q), answer)[1]
+        return self.w._choose_no_attend(plan, False)
+
+    def test_mixed_yes(self):
+        self.assertEqual(self.run_with([self.a, self.b], True), [self.a, self.b])
+        self.assertEqual(len(self.asked), 1)
+
+    def test_mixed_no(self):
+        self.assertEqual(self.run_with([self.a, self.b], False), [self.a])
+
+    def test_only_no_attend_watches_without_asking(self):
+        self.assertEqual(self.run_with([self.b], False), [self.b])
+        self.assertEqual(self.asked, [])

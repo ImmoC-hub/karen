@@ -105,14 +105,15 @@ class Watcher:
                     if not self._open(page, c):
                         self.log.append(f"강의실에서 '{c.name}'을 못 찾았어.")
                         continue
-                    todo, skipped = list_videos(page, self.week)
+                    todo, skipped = list_videos(page, self.week, skip_no_attend=False)
                     plan += [(c, v) for v in todo]
                     skipped_all += [f"{c.name} {s}" if multi else s for s in skipped]
-                self.total = len(plan)
                 if skipped_all:
                     self.log.append(
                         f"기간 밖이라 건너뜀 {len(skipped_all)}개: " + ", ".join(skipped_all[:3]) + (" …" if len(skipped_all) > 3 else "")
                     )
+                plan = self._choose_no_attend(plan, multi)
+                self.total = len(plan)
                 if not plan:
                     self.log.append("지금 볼 수 있는 미완료 영상이 없어.")
                     return
@@ -135,7 +136,7 @@ class Watcher:
                             continue
                         self.course = c
                         self._open(page, c)
-                        left, _ = list_videos(page, self.week)
+                        left, _ = list_videos(page, self.week, skip_no_attend=False)
                         still = [x.title for x in left if x.row_id in ids[c.name]]
                         if still:
                             self.log.append(f"사캠에 아직 미완료로 표시된 영상: {', '.join((c.name + ' ' if multi else '') + t for t in still)}")
@@ -157,6 +158,30 @@ class Watcher:
                     self.on_end(self.summary())
                 except Exception:
                     pass
+
+    def _choose_no_attend(self, plan: list, multi: bool) -> list:
+        """'출석 미반영' 영상: 참고용일 수도, 진짜 보라고 올린 것일 수도 있다.
+        다른 볼 영상이 있으면 같이 볼지 물어보고, 그것뿐이면 시킨 거니까 본다."""
+        extra = [(c, v) for c, v in plan if v.no_attend]
+        if not extra:
+            return plan
+        names = ", ".join(f"{c.name + ' ' if multi else ''}{v.week}주차 {v.title}" for c, v in extra[:3])
+        names += " …" if len(extra) > 3 else ""
+        if len(extra) == len(plan):
+            self.log.append(f"볼 영상이 출석 미반영 {len(extra)}개뿐이라 그걸 볼게: {names}")
+            return plan
+        from ... import io as kio
+
+        q = f"출석 미반영 영상이 {len(extra)}개 더 있어 ({names}). 교수님이 보라고 올린 거면 같이 볼까?"
+        try:
+            yes = bool(kio.confirm(q))
+        except Exception:
+            yes = False
+        if yes:
+            self.log.append(f"출석 미반영 {len(extra)}개도 같이 봄")
+            return plan
+        self.log.append(f"출석 미반영 {len(extra)}개는 안 봄: {names}")
+        return [x for x in plan if not x[1].no_attend]
 
     # ---- 로그인 풀림·데스크톱 정리 (캡처도 같이 씀) ----
     def _check_login(self, page) -> None:
