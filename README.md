@@ -102,6 +102,7 @@ python -m karen.main           # 텍스트만
 
 ## 설정 (`config.toml`)
 - 학기 폴더(`semester`), 과목과 줄임말(`[[courses]]`), 하위폴더 규칙
+- **학기는 사캠을 따라감** (`karen/semester.py`): 사캠 확인·자료 받기 때 로그인 직후 사캠의 '현재 학기'와 내 과목을 읽어 `data/semester.json`에 저장하고, 그 뒤로는 config.toml의 `semester`·`[[courses]]` 대신 이걸 씀. 학기 폴더는 `2027-1`, `2026-2`, 계절학기는 `2026-겨울학기`. config.toml에 같은 과목(이름·별칭, 띄어쓰기 무시)이 있으면 그 폴더·별칭·하위폴더 규칙을 쓰고, 없으면 사캠 이름으로 새로 만듦(줄임말은 config.toml에 추가). 바뀌면 결과 첫 줄에 알려 주고 폴더도 만듦. 사캠이 'AI 활용 원칙' 같은 동의를 요구하면 강의실이 막히므로 그렇다고 알려 줌. 벤치는 `load_config(live=False)`로 config.toml 과목 그대로
 - `[capture]`: 강의 영상 캡처(`capture_lecture_week`)의 같은 장면 빼기 (`week_dedupe`, `change_threshold`)
 - `[stt] model`: 호출어용 tiny/base/small/medium (지금 tiny, 75MB)
 - `[router]`: `local_model`·`chat_model`(지금 둘 다 karen-9b), `keep_alive`, `chat_style`(v1/v2)

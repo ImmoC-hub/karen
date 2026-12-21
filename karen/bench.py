@@ -91,7 +91,7 @@ def main() -> None:
     ap.add_argument("--chat", action="store_true", help="도구 없음으로 판단된 문장에 대화 대답도 받아서 보여줌")
     ap.add_argument("--chat-model", help="대화 대답 모델 (로컬). 생략하면 config의 chat_model")
     args = ap.parse_args()
-    cfg = load_config()
+    cfg = load_config(live=False)  # 벤치 문장은 config.toml 과목 기준
     if args.chat_model and not args.model:
         args.model = cfg.local_model
     if args.model and (args.backend or cfg.router_backend) == "local":

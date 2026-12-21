@@ -44,7 +44,7 @@ def main() -> None:
         args.only = "tool"
     cases = {"normal": TOOL_CASES, "hard": HARD_TOOL_CASES, "hard2": HARD2_TOOL_CASES}[args.suite]
     chat_cases = HARD_CHAT_CASES if args.suite == "hard2" else CHAT_CASES
-    cfg = load_config()
+    cfg = load_config(live=False)  # 벤치 문장은 config.toml 과목 기준
     chat_model = args.chat_model or args.model
     router = OllamaRouter(args.model, cfg.local_base_url, chat_model=chat_model, keep_alive=cfg.keep_alive,
                           chat_style=args.chat_style)

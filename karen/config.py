@@ -5,7 +5,7 @@ try:
     import tomllib
 except ModuleNotFoundError:  # Python 3.10 (CK 서버): pip install tomli
     import tomli as tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -56,11 +56,45 @@ class Config:
         return self.lectures_root / self.semester
 
 
-def load_config(path: Path | None = None) -> Config:
+def _norm(s: str) -> str:
+    return "".join((s or "").split())
+
+
+def _live_courses(courses: tuple[Course, ...], live: list[dict]) -> tuple[Course, ...]:
+    """사캠에서 읽은 이번 학기 과목 → Course. config.toml 에 같은 과목(이름·별칭)이 있으면 그 설정을 씀."""
+    out = []
+    for item in live:
+        lms = item["name"]
+        known = next((c for c in courses if _norm(lms) in {_norm(c.name), *map(_norm, c.aliases)}), None)
+        if known is not None:
+            # 강의실 카드는 이름으로 찾으므로 이름이 별칭으로만 맞았으면 사캠 이름으로 바꾸고 예전 이름은 별칭으로
+            if _norm(known.name) != _norm(lms):
+                known = replace(known, name=_norm(lms), aliases=tuple(dict.fromkeys((*known.aliases, known.name))))
+            out.append(known)
+            continue
+        name = _norm(lms)
+        out.append(Course(name=name, folder=name, aliases=tuple(dict.fromkeys(a for a in (lms, name) if a))))
+    return tuple(out)
+
+
+def load_config(path: Path | None = None, live: bool = True) -> Config:
+    """live=True 이면 사캠에서 읽어 둔 현재 학기·과목(data/semester.json, karen/semester.py)을 config.toml 대신 씀.
+    벤치처럼 config.toml 의 과목에 맞춰 만든 것은 live=False."""
     path = path or Path(os.environ.get("KAREN_CONFIG") or ROOT / "config.toml")
     with open(path, "rb") as f:
         raw = tomllib.load(f)
     org = raw["organize"]
+    cfg = _build(raw, org)
+    if live:
+        from . import semester
+
+        st = semester.load()
+        if st is not None:
+            cfg = replace(cfg, semester=st["semester"], courses=_live_courses(cfg.courses, st["courses"]))
+    return cfg
+
+
+def _build(raw: dict, org: dict) -> Config:
     return Config(
         downloads=Path(raw["paths"]["downloads"]),
         lectures_root=Path(raw["paths"]["lectures_root"]),

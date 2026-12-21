@@ -41,7 +41,7 @@ def _chat(rows):
 
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
-    cfg = load_config()
+    cfg = load_config(live=False)  # 벤치 문장은 config.toml 과목 기준
     paths = sorted((ROOT / "bench_results").glob("*.json"))
     print("| 결과 | 도구 맞음 | 인자까지 | 과목 오타 포함 | 도구 평균(s) |")
     print("|---|---|---|---|---|")

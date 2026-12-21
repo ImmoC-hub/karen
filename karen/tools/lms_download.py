@@ -142,7 +142,11 @@ class CourseRes:
     note: str | None = None  # 과목을 못 찾음 등
 
 
-def _run(cfg: Config, courses: list[Course], week: int | None, all_weeks: bool, dry_run: bool) -> ToolResult:
+def _run(cfg: Config, courses: list[Course], week: int | None, all_weeks: bool, dry_run: bool,
+         every: bool = False) -> ToolResult:
+    """every: 과목을 안 말해서 전체 과목을 훑는 중 (사캠 학기가 바뀌었으면 새 과목 목록으로)."""
+    from .. import semester
+
     key = (tuple(c.name for c in courses), week, all_weeks)
     multi = len(courses) > 1
     plan = None
@@ -153,6 +157,7 @@ def _run(cfg: Config, courses: list[Course], week: int | None, all_weeks: bool, 
             courses = [c for c in courses if plan.get(c.name)]
     cache = _load_cache()
     results: list[CourseRes] = []
+    term_note = None
     try:
         with open_context(headless=True) as ctx:
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
@@ -163,6 +168,17 @@ def _run(cfg: Config, courses: list[Course], week: int | None, all_weeks: bool, 
                     "터미널에서 `python -m karen.lms setpw`, 아니면 `python -m karen.lms login` 하고 다시 시켜 줘.",
                     ok=False,
                 )
+            try:
+                term_note = semester.sync(page)
+            except semester.AgreementRequired as e:
+                return ToolResult(str(e), ok=False)
+            except Exception as e:  # 학기 확인만 실패하면 예전 목록으로 계속
+                print(f"[semester] {type(e).__name__}: {e}")
+            if term_note:
+                cfg = load_config()
+                if every:
+                    courses = list(cfg.courses)
+                    multi = len(courses) > 1
             for n, course in enumerate(courses, 1):  # 과목을 안 말했으면 전부 한 브라우저로 훑는다
                 _progress(f"{course.name} {'확인' if dry_run else '받는'} 중 ({n}/{len(courses)})")
                 try:
@@ -177,7 +193,10 @@ def _run(cfg: Config, courses: list[Course], week: int | None, all_weeks: bool, 
         _progress("")
     if dry_run:
         _plans[key] = (time.time(), {r.course.name: r.planned for r in results if r.planned})
-    return _format(cfg, results, dry_run, multi)
+    res = _format(cfg, results, dry_run, multi)
+    if term_note:
+        res.text = term_note + "\n" + res.text
+    return res
 
 
 def _format(cfg: Config, results: list[CourseRes], dry_run: bool, multi: bool) -> ToolResult:
@@ -329,6 +348,6 @@ def lms_download(course: str | None = None, week: int | None = None, all_weeks: 
     else:
         courses = list(cfg.courses)
     try:
-        return _run(cfg, courses, week, all_weeks, dry_run)
+        return _run(cfg, courses, week, all_weeks, dry_run, every=not (course and course.strip()))
     except Exception as e:
         return ToolResult(f"앗, 사이버캠퍼스에서 작업하다 문제가 생겼어. ({type(e).__name__}: {e})", ok=False, exc=e)

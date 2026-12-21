@@ -46,7 +46,7 @@ def _now_text() -> str:
 def _client():
     import anthropic
 
-    cfg = load_config()
+    cfg = load_config(live=False)  # 벤치 문장은 config.toml 과목 기준
     key = os.environ.get("BAZE_API_KEY")
     if not key:
         raise SystemExit("환경변수 BAZE_API_KEY가 없어요.")

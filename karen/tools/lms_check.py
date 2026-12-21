@@ -157,6 +157,7 @@ class Checker:
         self.courses = courses
         self.results: list[Found] = []
         self.fatal: str | None = None
+        self.term_note: str | None = None  # 사캠 학기·과목이 바뀌어 목록을 맞췄으면 그 안내
         self.now_doing = "시작 준비 중"
         self.idx = 0
         self.report_path: Path | None = None
@@ -205,6 +206,9 @@ class Checker:
                     self.fatal = ("사캠 로그인에 실패했어. 비밀번호 바꿨으면 터미널에서 "
                                   "`python -m karen.lms setpw` 해 줘.")
                     return
+                self.now_doing = "학기 확인"
+                if not self._sync_semester(page):
+                    return
                 for i, c in enumerate(self.courses, 1):
                     if self._stop.is_set():
                         break
@@ -234,6 +238,23 @@ class Checker:
                     self.on_end(self.summary(), self.report_path, self.failed)
                 except Exception:
                     pass
+
+    def _sync_semester(self, page) -> bool:
+        """사캠의 현재 학기·과목을 읽어 과목 목록을 맞춤. 동의가 필요해서 강의실을 못 쓰면 False."""
+        from .. import semester
+
+        try:
+            self.term_note = semester.sync(page)
+        except semester.AgreementRequired as e:
+            self.fatal = str(e)
+            return False
+        except Exception as e:  # 학기 확인만 실패하면 예전 목록으로 계속
+            print(f"[semester] {type(e).__name__}: {e}")
+            return True
+        if self.term_note:
+            self.cfg = load_config()
+            self.courses = list(self.cfg.courses)
+        return True
 
     def _course(self, page, c: Course, f: Found, seen: dict, first_run: bool) -> None:
         from .lms_download import _open_course
@@ -596,6 +617,8 @@ class Checker:
         head = "사캠 확인 끝: " + (", ".join(parts) if parts else "새로운 건 없어") + "."
         if uw:
             head += f" 볼 영상 {uw}개 남았어."
+        if self.term_note:
+            head = self.term_note + " " + head
         lines = [head]
         for r in R:
             for t in r.tasks:
