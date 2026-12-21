@@ -21,7 +21,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from ...config import ROOT, Course, load_config
-from ...lms.browser import LoggedOut, ensure_login, open_context, save_cookies
+from ...lms.browser import LoggedOut, ensure_login, is_closed_error, open_context, save_cookies
 from ...winutil import go_desktop, new_desktop
 from ..lms_download import _open_course  # noqa: F401
 from .panopto import click_signin, press_play, read_player_state
@@ -147,7 +147,10 @@ class WeekCapturer(Watcher):
         except LoggedOut:
             self._report_logout("영상 캡처")
         except Exception as e:
-            self.log.append(f"오류: {type(e).__name__}: {e}")
+            if is_closed_error(e):
+                self._report_closed("영상 캡처")
+            else:
+                self.log.append(f"오류: {type(e).__name__}: {e}")
         finally:
             self.current = None
             self._close_desk()

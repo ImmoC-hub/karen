@@ -10,7 +10,7 @@ from datetime import datetime
 
 from ... import remind
 from ...config import Course, load_config
-from ...lms.browser import LoggedOut, ensure_login, on_login_page, open_context, save_cookies
+from ...lms.browser import BrowserClosed, LoggedOut, ensure_login, is_closed_error, on_login_page, open_context, save_cookies
 from ...winutil import close_desktop, go_desktop, new_desktop
 from ..lms_download import _open_course
 from .panopto import click_signin, dump_debug, press_play, read_player_state, sso_login
@@ -144,7 +144,10 @@ class Watcher:
         except LoggedOut:
             self._report_logout("강의 시청")
         except Exception as e:
-            self.log.append(f"오류: {type(e).__name__}: {e}")
+            if is_closed_error(e):
+                self._report_closed("강의 시청")
+            else:
+                self.log.append(f"오류: {type(e).__name__}: {e}")
         finally:
             self.current = None
             self._close_desk()
@@ -157,6 +160,8 @@ class Watcher:
 
     # ---- 로그인 풀림·데스크톱 정리 (캡처도 같이 씀) ----
     def _check_login(self, page) -> None:
+        if page.is_closed():  # 사용자가 캐런의 브라우저 창을 닫음 → 기다리지 말고 바로 멈춤
+            raise BrowserClosed
         if on_login_page(page):
             raise LoggedOut
 
@@ -171,7 +176,8 @@ class Watcher:
             self._check_login(page)
         return ok
 
-    def _report_logout(self, what: str) -> None:
+    def _where(self) -> str:
+        """지금 하던 영상과 위치 (멈췄다고 알릴 때 붙임)."""
         where = ""
         if self.current:
             where = f" '{self.current}'"
@@ -179,7 +185,15 @@ class Watcher:
                 where += f" {int(self.pos[0] // 60)}분 {int(self.pos[0] % 60)}초까지 했어."
             else:
                 where += " 하던 중이었어."
-        self.logged_out = (f"사캠 로그인이 풀려서 {what} 멈췄어.{where} "
+        return where
+
+    def _report_closed(self, what: str) -> None:
+        self.logged_out = (f"캐런이 쓰던 브라우저 창이 닫혀서 {what} 멈췄어.{self._where()} "
+                           "로그인 창이 떠도 캐런이 알아서 처리하니 끝날 때까지 닫지 말아 줘. 다시 시키면 이어 할게.")
+        self.log.append(f"창 닫힘: {datetime.now():%H:%M:%S} 브라우저 창이 바깥에서 닫힘")
+
+    def _report_logout(self, what: str) -> None:
+        self.logged_out = (f"사캠 로그인이 풀려서 {what} 멈췄어.{self._where()} "
                            "다른 데서 로그인했다면 그것 때문일 수 있어. 다시 시키면 로그인해서 이어 할게.")
         self.log.append(f"로그인 풀림: {datetime.now():%H:%M:%S} 사캠이 로그인 페이지로 돌려보냄")
 

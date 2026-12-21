@@ -55,6 +55,15 @@ class LoggedOut(Exception):
     """작업 도중 사캠 로그인이 풀림 (다른 곳에서 로그인, 세션 만료 등). 자동으로 다시 로그인하지 않고 멈춰서 보고한다."""
 
 
+class BrowserClosed(Exception):
+    """캐런이 쓰던 브라우저 창(또는 브라우저 전체)이 바깥에서 닫힘."""
+
+
+def is_closed_error(e: BaseException) -> bool:
+    """Playwright가 '창/브라우저가 닫혔다'고 낸 오류인지."""
+    return isinstance(e, BrowserClosed) or type(e).__name__ == "TargetClosedError" or "has been closed" in str(e)
+
+
 def on_login_page(page) -> bool:
     """사캠이 로그인 페이지로 돌려보낸 상태인지. 잠깐 거쳐 가는 경우도 있어 몇 초 뒤 다시 본다."""
     for wait in (3_000, 0):
