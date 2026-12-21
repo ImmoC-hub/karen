@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 _PERIOD = re.compile(r"(\d{2})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) ~ (\d{2})-(\d{2})-(\d{2}) (\d{2}):(\d{2})")
-_MINUTES = re.compile(r"(\d+)분(?:\s*\d+초)?\s*/\s*(\d+)분")  # '3분/23분', '6분 12초 / 23분'
+_MINUTES = re.compile(r"(\d+)분(?:\s*(\d+)초)?\s*/\s*(\d+)분")  # '3분/23분', '6분 12초 / 23분'
 
 _ROWS_JS = r"""() => [...document.querySelectorAll('li.learningRow')].map(r => ({
     id: r.id, week: r.dataset.weekno, state: r.dataset.state,
@@ -23,7 +23,8 @@ class Video:
     total_min: int
     start: datetime
     end: datetime
-    no_attend: bool = False  # '출석 미반영' (교수님이 참고용으로 올렸을 수도, 보라고 올렸을 수도 있음)
+    no_attend: bool = False
+    watched_sec: int = 0  # 사캠에 기록된 본 시간 ('50분 / 90분'의 50분). 이어 보기에 씀  # '출석 미반영' (교수님이 참고용으로 올렸을 수도, 보라고 올렸을 수도 있음)
 
 
 def _dt(y: str, mo: str, d: str, h: str, mi: str) -> datetime:
@@ -49,7 +50,8 @@ def list_videos(page, week: int | None = None, now: datetime | None = None,
             continue
         start, end = _dt(*m.groups()[:5]), _dt(*m.groups()[5:])
         mins = _MINUTES.search(r["text"])
-        v = Video(r["id"], int(r["week"]), r["title"], int(mins.group(2)) if mins else 0, start, end, no_attend)
+        seen = int(mins.group(1)) * 60 + int(mins.group(2) or 0) if mins else 0
+        v = Video(r["id"], int(r["week"]), r["title"], int(mins.group(3)) if mins else 0, start, end, no_attend, seen)
         if now < start:
             skipped.append(f"{v.week}주차 {v.title} (기간 {start:%m/%d}부터)")
         elif now > end:

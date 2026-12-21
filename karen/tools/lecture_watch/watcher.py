@@ -13,7 +13,7 @@ from ...config import Course, load_config
 from ...lms.browser import BrowserClosed, LoggedOut, ensure_login, is_closed_error, on_login_page, open_context, save_cookies
 from ...winutil import close_desktop, go_desktop, new_desktop
 from ..lms_download import _open_course
-from .panopto import click_signin, dump_debug, press_play, read_player_state, sso_login
+from .panopto import click_signin, dump_debug, press_play, read_player_state, seek_to, sso_login
 from .videos import Video, list_videos
 
 # 사캠이 화면 안에 띄우는 팝업(부트스트랩 모달, customModal 등)과 누를 버튼
@@ -160,19 +160,17 @@ class Watcher:
                     pass
 
     def _choose_no_attend(self, plan: list, multi: bool) -> list:
-        """'출석 미반영' 영상: 참고용일 수도, 진짜 보라고 올린 것일 수도 있다.
-        다른 볼 영상이 있으면 같이 볼지 물어보고, 그것뿐이면 시킨 거니까 본다."""
+        """'출석 미반영' 영상: 참고용일 수도, 진짜 보라고 올린 것일 수도 있다. 볼지 한 번 물어본다.
+        (답은 기억하지 않아서 다음에 시청을 시키면 또 묻는다)"""
         extra = [(c, v) for c, v in plan if v.no_attend]
         if not extra:
             return plan
         names = ", ".join(f"{c.name + ' ' if multi else ''}{v.week}주차 {v.title}" for c, v in extra[:3])
         names += " …" if len(extra) > 3 else ""
-        if len(extra) == len(plan):
-            self.log.append(f"볼 영상이 출석 미반영 {len(extra)}개뿐이라 그걸 볼게: {names}")
-            return plan
         from ... import io as kio
 
-        q = f"출석 미반영 영상이 {len(extra)}개 더 있어 ({names}). 교수님이 보라고 올린 거면 같이 볼까?"
+        more = "더 " if len(extra) < len(plan) else ""
+        q = f"출석 미반영 영상이 {len(extra)}개 {more}있어 ({names}). 교수님이 보라고 올린 거면 볼까?"
         try:
             yes = bool(kio.confirm(q))
         except Exception:
@@ -180,7 +178,7 @@ class Watcher:
         if yes:
             self.log.append(f"출석 미반영 {len(extra)}개도 같이 봄")
             return plan
-        self.log.append(f"출석 미반영 {len(extra)}개는 안 봄: {names}")
+        self.log.append(f"출석 미반영 {len(extra)}개는 안 봄 (네가 보지 말라고 함): {names}")
         return [x for x in plan if not x[1].no_attend]
 
     # ---- 로그인 풀림·데스크톱 정리 (캡처도 같이 씀) ----
@@ -363,6 +361,8 @@ class Watcher:
         clicks, last_click = 0, 0.0
         recoveries = 0
         last_play, played_once = 0.0, False
+        resume_at = v.watched_sec  # 이어 볼 곳: 사캠에 기록된 본 시간, 이번에 다시 열었으면 이번에 본 데까지
+        resumed = False
         self._stop.wait(5)  # Panopto가 먼저 조용히 로그인(숨은 iframe)을 시도할 시간
         while not self._stop.is_set():
             if time.time() > limit:
@@ -379,6 +379,9 @@ class Watcher:
                 self.log.append(f"재생이 멈춰 강의를 다시 엶 ({recoveries}/3)")
                 limit += 180
                 try:
+                    if self.pos:
+                        resume_at = max(resume_at, int(self.pos[0]))
+                    resumed = False
                     _open_course(page, self.course)
                     page.locator(f"#{v.row_id} [data-act=titleDetailContents]").click(timeout=10_000)
                 except Exception as e:
@@ -401,6 +404,15 @@ class Watcher:
                         save_cookies(ctx)
                     except Exception:
                         pass
+                # 이어 보기: Panopto가 처음(0:00)부터 틀면, 이미 본 데서 1분 앞으로 옮긴다 (본 구간 안이라 진도엔 영향 없음)
+                if not resumed and max_seconds is None and not st["paused"] and resume_at - 60 > t + 30 and d > 0:
+                    target = resume_at - 60
+                    if seek_to(frame, target):
+                        resumed = True
+                        self.log.append(f"본 데까지 건너뜀: {int(t // 60)}분 → {int(target // 60)}분부터 이어 봄")
+                        last_t, last_move = target, time.time()
+                        self._stop.wait(3.0)
+                        continue
                 if max_seconds is not None and t - first_t >= max_seconds:
                     return True, f"{t - first_t:.0f}초 재생 확인 (전체 {d / 60:.0f}분)"
                 # 끝나면 Panopto가 0:00 시작 화면으로 돌아감 → 3초 간격이라 끝 순간을 놓칠 수 있으니

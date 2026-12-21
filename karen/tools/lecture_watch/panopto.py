@@ -30,6 +30,16 @@ _PLAY_BUTTONS = (
 _PLAY_JS = r"""() => { const v = document.querySelector('video'); if (v) { v.play().catch(() => {}); } }"""
 
 
+def seek_to(frame, sec: float) -> bool:
+    """재생 중인 <video>를 sec초로 옮긴다. <video>가 아직 없으면(재생 전) False."""
+    try:
+        return bool(frame.evaluate(
+            "s => { const v = document.querySelector('video');"
+            " if (!v || !(v.duration > 0)) return false; v.currentTime = Math.min(s, v.duration - 5); return true }", sec))
+    except Exception:
+        return False
+
+
 def read_player_state(page) -> tuple[dict | None, object | None]:
     """페이지의 Panopto 프레임에서 재생 상태를 읽는다. (상태, 프레임) — 못 읽으면 (None, None)."""
     for fr in page.frames:

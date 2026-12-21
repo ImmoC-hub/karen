@@ -43,6 +43,14 @@ class Videos(unittest.TestCase):
         self.assertEqual([v.row_id for v in todo], ["볼것", "다른주"])
         self.assertEqual([("지남" in s, "아직" in s) for s in skipped], [(True, False), (False, True)])
         self.assertEqual(todo[0].total_min, 23)
+        self.assertEqual(todo[0].watched_sec, 180)  # '3분 / 23분' → 이어 보기 위치
+
+    def test_watched_with_seconds(self):
+        page = self.browser.new_page()
+        page.set_content("<ul>" + row("초", extra="").replace("3분 / 23분", "6분 12초 / 23분") + "</ul>")
+        v = list_videos(page, now=datetime(2026, 12, 1))[0][0]
+        page.close()
+        self.assertEqual((v.watched_sec, v.total_min), (372, 23))
 
     def test_week(self):
         self.assertEqual(self.ids(week=14), ["다른주"])
@@ -56,7 +64,7 @@ class Videos(unittest.TestCase):
 
 
 class NoAttendChoiceTest(unittest.TestCase):
-    """출석 미반영 영상: 다른 영상이 있으면 물어보고, 그것뿐이면 그냥 본다."""
+    """출석 미반영 영상은 다른 영상이 있든 없든 볼지 물어본다."""
 
     def setUp(self):
         from karen import io as kio
@@ -85,6 +93,7 @@ class NoAttendChoiceTest(unittest.TestCase):
     def test_mixed_no(self):
         self.assertEqual(self.run_with([self.a, self.b], False), [self.a])
 
-    def test_only_no_attend_watches_without_asking(self):
-        self.assertEqual(self.run_with([self.b], False), [self.b])
-        self.assertEqual(self.asked, [])
+    def test_only_no_attend_asks_too(self):
+        self.assertEqual(self.run_with([self.b], False), [])
+        self.assertEqual(len(self.asked), 1)
+        self.assertEqual(self.run_with([self.b], True), [self.b])
