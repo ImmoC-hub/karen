@@ -170,7 +170,7 @@ class Watcher:
         from ... import io as kio
 
         more = "더 " if len(extra) < len(plan) else ""
-        q = f"출석 미반영 영상이 {len(extra)}개 {more}있어 ({names}). 교수님이 보라고 올린 거면 봐줄까?"
+        q = f"출석 미반영 영상이 {len(extra)}개 {more}있어 ({names}). 봐줄까?"
         try:
             yes = bool(kio.confirm(q))
         except Exception:
