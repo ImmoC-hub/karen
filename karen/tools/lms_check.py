@@ -180,7 +180,8 @@ class Checker:
 
     def status(self) -> str:
         el = int(time.time() - self.started)
-        return f"사캠 확인 중: {self.now_doing} ({self.idx}/{len(self.courses)}과목, {el // 60}분 {el % 60}초째)"
+        done = f"{self.idx}/{len(self.courses)}과목, " if self.idx else ""  # 학기 확인 전에는 과목 수가 바뀔 수 있음
+        return f"사캠 확인 중: {self.now_doing} ({done}{el // 60}분 {el % 60}초째)"
 
     # ---- 본체 ----
     def _run(self) -> None:
@@ -777,7 +778,7 @@ def lms_check() -> ToolResult:
 
     c.on_end = on_end
     c.start()
-    return ToolResult(f"사캠 확인 시작할게 ({len(cfg.courses)}과목). 끝나면 알려 줄게.")
+    return ToolResult("사캠 확인 시작할게. 끝나면 알려 줄게.")  # 과목 수는 학기 확인 뒤에 정해짐
 
 
 def shutdown() -> str | None:
