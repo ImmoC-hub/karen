@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import tests  # noqa: F401  (`-t .` 없이 돌려도 대화 기록을 임시 폴더로)
 from karen import ask, claude_ask as c, convo, io, main, mcp_server, talklog
 from karen.router import Call, RouteResult
 
@@ -25,7 +26,8 @@ class Understand(unittest.TestCase):
         for text, want in (("클로드한테 물어봐", ""), ("그거 클로드한테 물어봐줘", ""), ("클로드한테 그거 다시 물어봐", ""),
                            ("클로드한테도 물어봐", ""), ("클로드한테 물어봐, TCP가 뭐야?", "TCP가 뭐야?"),
                            ("클로드한테 TCP가 뭔지 물어봐", "TCP가 뭔지"), ("TCP가 뭔지 클로드한테 물어봐 줘.", "TCP가 뭔지"),
-                           ("캐런, 클로드에게 캐시가 왜 빠른지 좀 물어봐줘", "캐시가 왜 빠른지"), ("크로드한테 물어봐 줘", "")):
+                           ("캐런, 클로드에게 캐시가 왜 빠른지 좀 물어봐줘", "캐시가 왜 빠른지"), ("크로드한테 물어봐 줘", ""),
+                           ("클로드한테 TCP가 뭔지 물어", "TCP가 뭔지"), ("클로드한테 물어", "")):
             with self.subTest(text):
                 self.assertEqual(c.question(text), want)
 

@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import tests  # noqa: F401  (`-t .` 없이 돌려도 대화 기록을 임시 폴더로)
 from karen import bridge, chat_style, history, mcp_server as m, talklog
 from karen.config import ROOT, Course
 from karen.tools import lms_check

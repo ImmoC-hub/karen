@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import tests  # noqa: F401  (`-t .` 없이 돌려도 대화 기록을 임시 폴더로)
 from karen import ask, convo, guard, io, main, registry, remind, talklog
 from karen.config import Course
 from karen.router import Call, RouteResult
@@ -78,6 +79,27 @@ class Talk(Base):
         talklog.done()
         self.assertEqual(talklog.due(), [])
         self.assertEqual([r["heard"] for r in talklog.due(now + 8 * 86400)], ["점검하는 사이에 한 말"])
+
+
+class Concurrent(Base):
+    def test_threads_do_not_break_lines(self):
+        import threading
+
+        def put(n):
+            for i in range(60):
+                talklog.record(heard=f"스레드{n} 블록체인 {i}" * 5, via="test")
+
+        ts = [threading.Thread(target=put, args=(n,)) for n in range(4)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        talklog.LOG.read_bytes().decode("utf-8")  # 줄이 서로 덮이면 여기서 깨짐
+        self.assertEqual(len(talklog.rows()), 240)
+
+    def test_broken_bytes_are_skipped(self):
+        talklog.LOG.write_bytes(b'{"ts": 1, "heard": "a"}\n\xbc\xeb\x8a\x94"}\n')
+        self.assertEqual([r["heard"] for r in talklog.rows()], ["a"])
 
 
 class NoStop(Base):

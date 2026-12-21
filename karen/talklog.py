@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import time
 
 from .config import ROOT
@@ -19,6 +20,7 @@ KEEP_LINES = 3000
 EVERY = 10
 DAYS = 7
 _last_ts = 0.0
+_lock = threading.Lock()  # 본체와 클로드 답 스레드가 동시에 쓰면 Windows에서 줄이 서로 덮여 깨짐
 
 
 def record(**row) -> None:
@@ -29,12 +31,16 @@ def record(**row) -> None:
         if k in row:
             row[k] = redact(str(row[k]))[:500]
     global _last_ts
-    now = _last_ts = max(time.time(), _last_ts + 0.001)  # 시계가 15ms 단위라 같은 시각이 나오면 점검에서 빠짐
-    row = {"ts": now, "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)), **row}
+    with _lock:
+        now = _last_ts = max(time.time(), _last_ts + 0.001)  # 시계가 15ms 단위라 같은 시각이 나오면 점검에서 빠짐
+        _write({"ts": now, "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)), **row})
+
+
+def _write(row: dict) -> None:
     try:
         LOG.parent.mkdir(parents=True, exist_ok=True)
         if LOG.exists() and LOG.stat().st_size > MAX_BYTES:
-            lines = LOG.read_text(encoding="utf-8").splitlines()[-KEEP_LINES:]
+            lines = LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-KEEP_LINES:]
             LOG.write_text("\n".join(lines) + "\n", encoding="utf-8")
         with open(LOG, "a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
@@ -45,7 +51,7 @@ def record(**row) -> None:
 def rows() -> list[dict]:
     out = []
     try:
-        for ln in LOG.read_text(encoding="utf-8").splitlines():
+        for ln in LOG.read_text(encoding="utf-8", errors="replace").splitlines():  # 깨진 줄은 json에서 걸러짐
             try:
                 out.append(json.loads(ln))
             except ValueError:

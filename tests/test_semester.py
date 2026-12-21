@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import tests  # noqa: F401  (`-t .` 없이 돌려도 대화 기록을 임시 폴더로)
 from karen import semester
 from karen.config import ROOT, Course, _live_courses, load_config
 

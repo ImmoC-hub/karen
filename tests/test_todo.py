@@ -3,6 +3,7 @@ import datetime as dt
 import unittest
 from unittest import mock
 
+import tests  # noqa: F401  (`-t .` 없이 돌려도 대화 기록을 임시 폴더로)
 from karen import ask, convo, history, io, main, notion
 from karen.router import Call, RouteResult
 from karen.tools import todo
