@@ -220,7 +220,7 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
         elif kind == "say":
             shown = [ln for ln in str(v).splitlines() if ln.strip() and not ln.lstrip().startswith("→")]
             if shown:
-                self.lines = (self.lines + ["\n".join(shown)])[-3:]
+                self._add_line("\n".join(shown))
                 self.show()
                 self.hide_at = max(self.hide_at, now + max(self.hide_after, len(shown[0]) * 0.15 + 4))
         elif kind == "notice":  # 마감 알림: 소리 없이 글자로만, 키도 가로채지 않음
@@ -245,9 +245,17 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
             if self.mode == "menu":
                 self.close_panel()
             self.pending = (ev, box)
-            self.lines = (self.lines + [question])[-3:]
+            self._add_line(question)
             self.show()
         self._relayout()
+
+    def _add_line(self, text: str) -> None:
+        """캐런이 한 말을 말풍선에. 명령을 처리하는 중(thinking)이면 그 대답끼리 이어 붙이고,
+        뒤에서 따로 온 말(시청 끝, 확인 질문 등)이면 지난 대화는 지우고 새 말만 보인다."""
+        if self.state == "thinking":
+            self.lines = (self.lines + [text])[-3:]
+        else:
+            self.heard_text, self.lines = "", [text]
 
     @property
     def error_text(self) -> str:

@@ -88,7 +88,10 @@ def press_play(frame) -> str | None:
         btn = frame.locator(sel)
         try:
             if btn.count() and btn.first.is_visible():
-                btn.first.click(timeout=3_000)
+                try:
+                    btn.first.click(timeout=3_000)
+                except Exception:  # 재생 아이콘이 계속 움직여서(깜빡임) '멈춰 있음'을 못 기다리면 직접 누른다
+                    btn.first.evaluate("e => e.click()")
                 return sel
         except Exception:
             pass

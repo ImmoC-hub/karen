@@ -170,7 +170,7 @@ class Watcher:
         from ... import io as kio
 
         more = "더 " if len(extra) < len(plan) else ""
-        q = f"출석 미반영 영상이 {len(extra)}개 {more}있어 ({names}). 교수님이 보라고 올린 거면 볼까?"
+        q = f"출석 미반영 영상이 {len(extra)}개 {more}있어 ({names}). 교수님이 보라고 올린 거면 봐줄까?"
         try:
             yes = bool(kio.confirm(q))
         except Exception:
@@ -361,7 +361,9 @@ class Watcher:
         clicks, last_click = 0, 0.0
         recoveries = 0
         last_play, played_once = 0.0, False
-        resume_at = v.watched_sec  # 이어 볼 곳: 사캠에 기록된 본 시간, 이번에 다시 열었으면 이번에 본 데까지
+        # 이어 보기는 Panopto가 알아서 한다(지난번 위치부터 재생). 사캠의 'N분/M분'은 화면을 열어 둔 시간이라 위치로 못 씀.
+        # 여기선 재생이 멈춰 다시 열었을 때 Panopto가 앞에서부터 틀면 이번에 본 데까지만 옮긴다
+        resume_at = 0
         resumed = False
         self._stop.wait(5)  # Panopto가 먼저 조용히 로그인(숨은 iframe)을 시도할 시간
         while not self._stop.is_set():
@@ -404,12 +406,12 @@ class Watcher:
                         save_cookies(ctx)
                     except Exception:
                         pass
-                # 이어 보기: Panopto가 처음(0:00)부터 틀면, 이미 본 데서 1분 앞으로 옮긴다 (본 구간 안이라 진도엔 영향 없음)
+                # 다시 연 뒤 앞에서부터 틀면 이번에 본 데서 1분 앞으로 옮긴다
                 if not resumed and max_seconds is None and not st["paused"] and resume_at - 60 > t + 30 and d > 0:
                     target = resume_at - 60
                     if seek_to(frame, target):
                         resumed = True
-                        self.log.append(f"본 데까지 건너뜀: {int(t // 60)}분 → {int(target // 60)}분부터 이어 봄")
+                        self.log.append(f"다시 열어서 본 데까지 건너뜀: {int(t // 60)}분 → {int(target // 60)}분")
                         last_t, last_move = target, time.time()
                         self._stop.wait(3.0)
                         continue

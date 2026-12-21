@@ -43,14 +43,13 @@ class Videos(unittest.TestCase):
         self.assertEqual([v.row_id for v in todo], ["볼것", "다른주"])
         self.assertEqual([("지남" in s, "아직" in s) for s in skipped], [(True, False), (False, True)])
         self.assertEqual(todo[0].total_min, 23)
-        self.assertEqual(todo[0].watched_sec, 180)  # '3분 / 23분' → 이어 보기 위치
 
     def test_watched_with_seconds(self):
         page = self.browser.new_page()
         page.set_content("<ul>" + row("초", extra="").replace("3분 / 23분", "6분 12초 / 23분") + "</ul>")
         v = list_videos(page, now=datetime(2026, 12, 1))[0][0]
         page.close()
-        self.assertEqual((v.watched_sec, v.total_min), (372, 23))
+        self.assertEqual(v.total_min, 23)
 
     def test_week(self):
         self.assertEqual(self.ids(week=14), ["다른주"])

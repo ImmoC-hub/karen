@@ -58,6 +58,16 @@ class Gui(unittest.TestCase):
         self.g._on("state", "listening")
         self.assertEqual(self.g.lines, [])
 
+    def test_background_message_replaces_old_chat(self):
+        self.g.state = "thinking"
+        self.g._on("heard", "시청 상태")
+        self.g._on("say", "첫 대답")
+        self.g._on("say", "둘째 대답")
+        self.assertEqual(self.g.lines, ["첫 대답", "둘째 대답"])  # 한 명령의 대답은 같이 보임
+        self.g.state = "idle"
+        self.g._on("say", "강의 다 봤어.")  # 뒤에서 따로 온 말: 지난 대화는 지움
+        self.assertEqual((self.g.lines, self.g.heard_text), (["강의 다 봤어."], ""))
+
     def test_short_has_no_button(self):
         self.g._on("say", "듣고 있어.")
         self.assertIsNone(self.g.current_doc())
