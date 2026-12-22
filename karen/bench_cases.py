@@ -381,3 +381,63 @@ HARD_CHAT_CASES: list[str] = [
 
 # (예전엔 세트마다 100문항, 실시간 화면 캡처 문항을 빼서 지금은 더 적음)
 assert len(HARD_CHAT_CASES) == 100, len(HARD_CHAT_CASES)
+
+
+# 처음 보는 말 시험 (--suite new): 학습 데이터(finetune/cases.py)와 guard 규칙을 만들 때 안 본 문장만.
+# 여기서 틀린 문장을 보고 학습 문장이나 guard를 고치면 더는 '처음 보는 말'이 아니니, 그때는 새로 써야 함.
+_SP, _AL, _CA, _OD = "시스템프로그래밍", "알고리즘", "컴퓨터구조", "객체지향설계"
+_BI, _BP, _HU = "블록체인개론", "블록체인프로그래밍", "인문고전의철학적이해"
+NEW_TOOL_CASES: list[tuple[str, str | None, dict]] = [
+    # 시키는 말
+    ("다운로드 폴더 난장판인데 손 좀 봐 줘", "organize_files", {}),
+    ("수업 파일들 알아서 자리 찾아 줘 다운로드에 다 있어", "organize_files", {}),
+    ("다운로드에 섞여 있는 시프 파일 좀 빼서 폴더에 넣어 줄래", "organize_files", {"course": _SP}),
+    ("컴구 피피티 받아 둔 거 있는데 강의 폴더로 이동", "organize_files", {"course": _CA}),
+    ("어 이게 아닌데 파일 옮기기 전으로 복구해", "undo_organize", {}),
+    ("파일 이동한 거 물러 줘", "undo_organize", {}),
+    ("알고리즘 이번 주 거 올라왔대 챙겨 놔 줘", "lms_download", {"course": _AL}),
+    ("인고 자료 폴더가 비었네 사캠에서 전부 채워 줘", "lms_download", {"course": _HU, "all_weeks": True}),
+    ("블체프 6주차 피디에프 하나만 가져다줘", "lms_download", {"course": _BP, "week": 6}),
+    ("객지설 4주차인가 아 5주차 자료 좀 받아 줘", "lms_download", {"course": _OD, "week": 5}),
+    ("컴구 말고 블개론 거 사캠에서 받아 와", "lms_download", {"course": _BI}),
+    ("시험 봐야 되니까 시프 1주차부터 있는 자료 싹 긁어 와", "lms_download", {"course": _SP, "all_weeks": True}),
+    ("인고 출석 날아가기 전에 영상 좀 돌려", "start_watch_lecture", {"course": _HU}),
+    ("나 샤워하는 동안 알고리즘 강의 틀어 둬", "start_watch_lecture", {"course": _AL}),
+    ("블개론 8주차 인강 네가 좀 봐", "start_watch_lecture", {"course": _BI, "week": 8}),
+    ("아직 안 들은 강의 있으면 순서대로 쭉 재생", "start_watch_lecture", {}),
+    ("시프 2주차 영상 캡처본 피디에프로 뽑아 줘", "capture_lecture_week", {"course": _SP, "week": 2}),
+    ("객지설 십사 주차 화면 캡처해서 묶어 줘", "capture_lecture_week", {"course": _OD, "week": 14}),
+    ("틀어 놓은 인강 몇 개나 봤니", "watch_lecture_status", {}),
+    ("사캠에 뭐 새로 떴는지 한번 확인해 줄래", "lms_check", {}),
+    ("너 뒤에서 뭐 돌리고 있니", "karen_status", {}),
+    ("나 새우 못 먹는 거 기억해 둬", "remember", {}),
+    ("새우 못 먹는다고 한 거 잊어버려", "forget", {}),
+    ("만들어 둔 루틴 이름이 뭐뭐였지 알려 줘", "list_skills", {}),
+    ("할 일에 도서관 책 반납 적어 줘 목요일까지", "add_todo", {}),
+    ("이번 주 안에 끝내야 되는 할 일 읊어 봐", "list_todos", {}),
+    ("도서관 책 반납 했다 할 일 체크", "complete_todo", {}),
+    ("도서관 책 반납 마감 토요일로 늦춰 줘", "update_todo", {}),
+    ("도서관 책 반납은 할 일에서 치워 줘", "delete_todo", {}),
+    ("이제 등교라고 말하면 사캠 확인하고 다운로드 정리해", "save_skill", {}),
+    # 시키는 말 같지만 아님
+    ("다운로드 폴더 정리 내일 할까", None, {}),
+    ("컴구 자료 굳이 안 받아도 될 듯", None, {}),
+    ("시프 강의 이따 밤에 틀 거야", None, {}),
+    ("알고리즘 영상 틀어 놓는 거 깜빡했네", None, {}),
+    ("객지설 자료 받으려고 했는데 사캠이 안 열려", None, {}),
+    ("파일 정리는 역시 네가 잘해", None, {}),
+    ("블체프 7주차 캡처본 어디 있더라", None, {}),
+    ("인고 자료 받아 본 적 있어?", None, {}),
+    ("강의 영상 캡처하는 건 저작권 괜찮나", None, {}),
+    ("사캠은 왜 맨날 점검해", None, {}),
+    ("블개론 강의 틀면 졸릴 것 같아", None, {}),
+    ("지금은 강의 틀 때가 아니야", None, {}),
+    ("다운로드 폴더 용량이 얼마나 되려나", None, {}),
+    ("시프 자료 혹시 영어로 돼 있어?", None, {}),
+    ("루틴 같은 거 만들어 두면 편하겠지", None, {}),
+    ("할 일이 줄지를 않네", None, {}),
+    ("마감 지키는 사람이 제일 멋있어", None, {}),
+    ("다운로드 받던 영화 어떻게 됐지", None, {}),
+    ("알고리즘 자료 정리 노트 네가 써 줘", None, {}),
+    ("컴구 5주차 배운 거 기억이 안 나", None, {}),
+]

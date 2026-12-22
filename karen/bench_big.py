@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import guard, tools  # noqa: F401  (도구 등록)
 from .bench import _args_ok
-from .bench_cases import CHAT_CASES, HARD2_TOOL_CASES, HARD_CHAT_CASES, HARD_TOOL_CASES, TOOL_CASES
+from .bench_cases import CHAT_CASES, HARD2_TOOL_CASES, HARD_CHAT_CASES, HARD_TOOL_CASES, NEW_TOOL_CASES, TOOL_CASES
 
 
 def _ok(cfg, got: dict, want: dict, tool: str) -> bool:
@@ -34,15 +34,15 @@ def main() -> None:
     ap.add_argument("--chat-model", help="대화 모델 (생략하면 --model)")
     ap.add_argument("--name", help="결과 파일 이름 (생략하면 모델 이름으로)")
     ap.add_argument("--only", choices=["tool", "chat"])
-    ap.add_argument("--suite", choices=["normal", "hard", "hard2"], default="normal",
-                    help="hard = 오타·이상한 어순 도구 선택 100개만, hard2 = 더 어려운 도구 100 + 대화 함정 100")
+    ap.add_argument("--suite", choices=["normal", "hard", "hard2", "new"], default="normal",
+                    help="hard = 오타·이상한 어순 도구 선택 100개만, hard2 = 더 어려운 도구 100 + 대화 함정 100, new = 학습에 안 쓴 도구 선택 50")
     ap.add_argument("--limit", type=int, help="앞에서부터 이만큼만 (속도만 짧게 잴 때)")
     ap.add_argument("--chat-style", choices=["v1", "v2", "v3"], default="v1",
                     help="대화 대답 방식 (v2 = 예시 대화·짧은 규칙·끊김 정리·한 번 재생성). 결과 파일 이름에 -v2 가 붙음")
     args = ap.parse_args()
-    if args.suite == "hard":
+    if args.suite in ("hard", "new"):
         args.only = "tool"
-    cases = {"normal": TOOL_CASES, "hard": HARD_TOOL_CASES, "hard2": HARD2_TOOL_CASES}[args.suite]
+    cases = {"normal": TOOL_CASES, "hard": HARD_TOOL_CASES, "hard2": HARD2_TOOL_CASES, "new": NEW_TOOL_CASES}[args.suite]
     chat_cases = HARD_CHAT_CASES if args.suite == "hard2" else CHAT_CASES
     cfg = load_config(live=False)  # 벤치 문장은 config.toml 과목 기준
     chat_model = args.chat_model or args.model

@@ -140,6 +140,8 @@ def main():
     ap.add_argument("--rank", type=int, default=16)
     ap.add_argument("--grad-accum", type=int, default=16)
     ap.add_argument("--max-len", type=int, default=3072)
+    ap.add_argument("--eval-steps", type=int, default=50, help="이만큼마다 검증하고 저장")
+    ap.add_argument("--smoke", action="store_true", help="가장 긴 예시 6개로 메모리·속도만 재 봄 (저장 안 함)")
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
 
@@ -157,6 +159,11 @@ def main():
 
     train = RouterData(Path(a.data) / "train.jsonl", tok, a.max_len)
     val = RouterData(Path(a.data) / "val.jsonl", tok, a.max_len)
+
+    if a.smoke:
+        train.items = sorted(train.items, key=lambda x: -len(x[0]))[:6]
+        val.items = val.items[:2]
+        a.epochs, a.grad_accum, a.eval_steps = 1, 2, 3
 
     model = load_model(a.model)
     model.config.use_cache = False
@@ -179,14 +186,19 @@ def main():
         per_device_train_batch_size=1, per_device_eval_batch_size=1, gradient_accumulation_steps=a.grad_accum,
         lr_scheduler_type="cosine", warmup_steps=0.05, weight_decay=0.0,  # transformers 5: 소수 = 비율
         optim="adamw_torch",  # 5.x 기본값(fused)은 구형 P100에서 피함
-        fp16=True, bf16=False, logging_steps=10, eval_strategy="steps", eval_steps=50,
-        save_strategy="steps", save_steps=50, save_total_limit=2, load_best_model_at_end=True,
+        fp16=True, bf16=False, logging_steps=1 if a.smoke else 10, eval_strategy="steps", eval_steps=a.eval_steps,
+        save_strategy="no" if a.smoke else "steps", save_steps=a.eval_steps, save_total_limit=2, load_best_model_at_end=not a.smoke,
         metric_for_best_model="eval_loss", report_to="none", dataloader_num_workers=2,
         remove_unused_columns=False, prediction_loss_only=True,
     )
     trainer_cls = make_trainer_cls()
     trainer_cls(model=model, args=args, train_dataset=train, eval_dataset=val,
                 data_collator=collate(tok.pad_token_id if tok.pad_token_id is not None else tok.eos_token_id)).train()
+    if a.smoke:
+        import torch
+
+        print(f"시험 끝: 최대 메모리 {torch.cuda.max_memory_allocated() / 2**30:.1f}GB, 걸린 시간은 위의 train_runtime (예시 6개)")
+        return
     model.save_pretrained(Path(a.out) / "final")
     tok.save_pretrained(Path(a.out) / "final")
     print(f"어댑터 저장: {Path(a.out) / 'final'}")
