@@ -53,6 +53,8 @@ python train_lora.py 2>&1 | tee train.log
 ```
 - 기본값: LoRA r=16, lr 2e-4, 2 epoch, 유효 배치 16, fp16. 체크포인트는 `/workspace/karen-lora`에 저장됩니다.
 - **소요 시간 (P100 실측, 2026-12-22)**: 4B·v3 데이터는 예시 하나에 약 14초, 최대 메모리 10.3GB → 2,760개 한 바퀴에 약 11시간. 시작 전에 `--smoke`로 2~3분 안에 다시 잴 수 있음. v1 학습은 50걸음(예시 800개)에서 이미 오차가 바닥이라 한 바퀴(`--epochs 1`)면 충분해 보임
+- **9B는 두 장에 나눠서**: 가중치만 약 18GB라 P100 한 장에는 안 들어감. `python finetune/mix_chat.py`로 대화 데이터까지 섞은 `data/mix/`를 만들고, `CUDA_VISIBLE_DEVICES=6,7 python train_lora.py --model Qwen/Qwen3.5-9B --split --epochs 1`. 실측 예시당 약 22초(도구)·7초(대화), 메모리 11.3GB + 10.4GB. 층을 나눈 거라 두 장을 써도 빨라지지는 않음
+- **첫 걸음들의 `grad_norm`이 nan**: fp16 손실 배율이 너무 커서 그 걸음이 버려지는 것. 시작 배율을 512로 낮춰 둠
 - **메모리 부족(OOM)**: `--max-len 2048`, `--rank 8` 순서로 줄여 보세요.
 - **Qwen3.5가 안 돌 때(로딩/커널 오류)**: `--model Qwen/Qwen3-4B`로 대체하세요. 이때 PC 쪽 베이스는 `qwen3:4b`로 바꿉니다.
 
