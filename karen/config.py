@@ -49,6 +49,7 @@ class Config:
     courses: tuple[Course, ...]
     notion: dict = field(default_factory=dict)
     remind: dict = field(default_factory=dict)
+    daily: dict = field(default_factory=dict)
     claude: dict = field(default_factory=dict)
 
     @property
@@ -120,6 +121,7 @@ def _build(raw: dict, org: dict) -> Config:
         subdir_keywords={k: tuple(v) for k, v in org["subdir_keywords"].items()},
         notion=raw.get("notion", {}),
         remind=raw.get("remind", {}),
+        daily=raw.get("daily", {}),
         claude=raw.get("claude", {}),
         courses=tuple(
             Course(

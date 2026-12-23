@@ -37,6 +37,13 @@ BASE = [
         Quick("고치기…", template="할 일 고치기: {}"),
         Quick("지우기…", template="할 일 지우기: {}"),
     ]),
+    Quick("일정", children=[
+        Quick("앞으로 일정", calls=[Call("list_events", {})]),
+        Quick("이번 주 일정", calls=[Call("list_events", {"when": "이번 주"})]),
+        Quick("추가…", template="일정 추가: {}"),
+        Quick("고치기…", template="일정 고치기: {}"),
+        Quick("지우기…", template="일정 지우기: {}"),
+    ]),
 ]
 
 # '컴구 13 주차 영상 캡처', '블체프 5주차 캡처' → LLM 없이 바로 capture_lecture_week
@@ -48,7 +55,7 @@ def items() -> list[Quick]:
 
 
 # 할 일 세부 목록의 입력창 글. 완료·지우기는 이름만 있으면 되니 LLM 없이 바로, 추가·고치기는 마감 등을 나눠야 해서 라우터로
-_TODO = re.compile(r"^\s*할\s*일\s*(?P<op>완료|지우기)\s*[:：]\s*(?P<task>.+?)\s*$")
+_TODO = re.compile(r"^\s*(?:할\s*일|일정)\s*(?P<op>완료|지우기)\s*[:：]\s*(?P<task>.+?)\s*$")
 
 
 def match_text(text: str) -> list[Call] | None:

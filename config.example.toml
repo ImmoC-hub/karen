@@ -72,6 +72,10 @@ enabled = true
 hours = 24       # 마감 몇 시간 전부터 (전날 아침 9시가 더 이르면 그때부터)
 every_min = 10   # 몇 분마다 확인
 
+[daily]  # 매일 알아서 하는 사캠 확인 (그날 처음 켤 때, 켜진 채로 날짜가 바뀌면 hour시에)
+lms_check = true
+hour = 9
+
 [[courses]]
 name = "객체지향설계"
 folder = "객체지향설계"

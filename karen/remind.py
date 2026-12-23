@@ -1,4 +1,4 @@
-"""마감 알림: 노션 할 일 중 마감이 내일까지인 것을 (전날 아침부터) 캐런 창에 글자로 알린다 (말하지 않음).
+"""마감 알림: 노션 할 일 중 마감이 내일까지인 것과 내일까지 있을 일정을 (전날 아침부터) 캐런 창에 글자로 알린다 (말하지 않음).
 
 사용자가 닫거나 새 명령을 할 때까지 떠 있고, 그때 비로소 '알림'으로 기록한다 (못 보고 꺼졌으면 다음에 다시 뜸).
 볼 영상·시험/퀴즈 마감은 마지막 사캠 확인 때 본 것(data/lms_due.json, lms_quiz.json)을 쓴다.
@@ -48,10 +48,15 @@ def due_soon(tasks: list[dict], seen: dict[str, str], now: dt.datetime, hours: f
 
 
 def message(tasks: list[dict], now: dt.datetime) -> str:
-    from .tools.todo import _line
+    from .tools.todo import _line, is_event
 
-    head = "마감이 코앞이야." if len(tasks) == 1 else f"마감이 코앞인 게 {len(tasks)}개야."
-    return "\n".join([f"⏰ {head}", *(f"- {_line(t, now)}" for t in tasks)])
+    todos, events = [t for t in tasks if not is_event(t)], [t for t in tasks if is_event(t)]
+    out = []
+    if todos:
+        out += ["⏰ 마감이 코앞이야." if len(todos) == 1 else f"⏰ 마감이 코앞인 게 {len(todos)}개야.", *(f"- {_line(t, now)}" for t in todos)]
+    if events:
+        out += ["📅 곧 있을 일정이야." if len(events) == 1 else f"📅 곧 있을 일정이 {len(events)}개야.", *(f"- {_line(t, now)}" for t in events)]
+    return "\n".join(out)
 
 
 def _load() -> dict[str, str]:

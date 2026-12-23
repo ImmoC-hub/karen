@@ -23,7 +23,7 @@ def text(name, server=None, **args):
     return r["content"][0]["text"], r["isError"]
 
 
-READS = {"get_todos", "get_deadlines", "get_status", "get_history", "get_notices", "find_materials", "list_downloads", "get_talk"}
+READS = {"get_todos", "get_events", "get_deadlines", "get_status", "get_history", "get_notices", "find_materials", "list_downloads", "get_talk"}
 
 
 class Mcp(unittest.TestCase):
@@ -78,7 +78,7 @@ class Mcp(unittest.TestCase):
         self.assertIn("켜져", text("get_status")[0])
 
     def test_reading_never_starts_karen(self):
-        for n in READS - {"get_todos"}:
+        for n in READS - {"get_todos", "get_events"}:
             text(n)
         self.assertEqual(self.launched, [])
 

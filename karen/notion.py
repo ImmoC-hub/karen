@@ -17,6 +17,7 @@ _KEY = "token"
 API = "https://api.notion.com/v1"
 VERSION = "2022-06-28"
 DEFAULT_DB = "3822633cecde8034aec9d46195b7cc08"  # 💀 할 일 목록
+EVENT = "일정"  # 상태가 이것이면 할 일이 아니라 일정 (완료 처리 없음. 날짜는 '마감일' 칸을 같이 씀)
 
 
 class NotionError(Exception):
@@ -99,7 +100,8 @@ def find_task(name: str, aliases: tuple[str, ...] = (), cfg=None) -> str | None:
     """할 일 목록에 같은 과제가 이미 있으면 그 URL (직접 만들어 둔 과제와 중복 방지). 학습 카테고리 최근 200개를 본다.
     aliases(과목명·줄임말)가 제목에 있으면 비슷하기만 해도 같은 과제로, 없으면 과제 이름이 통째로 들어 있어야 같다고 본다."""
     keys = [_key(a) for a in aliases if len(_key(a)) >= 2]
-    body: dict = {"filter": {"property": "카테고리", "select": {"equals": "학습"}},
+    body: dict = {"filter": {"and": [{"property": "카테고리", "select": {"equals": "학습"}},
+                                     {"property": "상태", "status": {"does_not_equal": EVENT}}]},
                   "sorts": [{"timestamp": "created_time", "direction": "descending"}], "page_size": 100}
     for _ in range(2):
         res = _call("POST", f"/databases/{database_id(cfg)}/query", body)
@@ -154,7 +156,7 @@ def _plain(rich: list) -> str:
 
 
 def task_from_page(p: dict) -> dict:
-    """노션 페이지 → {id, url, title, status, due, category, priority, memo}"""
+    """노션 페이지 → {id, url, title, status, due, end, category, priority, memo}"""
     pr = p.get("properties", {})
 
     def sel(name: str) -> str | None:
@@ -167,13 +169,14 @@ def task_from_page(p: dict) -> dict:
         "title": _plain(pr.get("작업", {}).get("title", [])),
         "status": sel("상태"),
         "due": ((pr.get("마감일", {}).get("date") or {}).get("start")),
+        "end": ((pr.get("마감일", {}).get("date") or {}).get("end")),  # 일정이 끝나는 때 (없으면 None)
         "category": sel("카테고리"),
         "priority": sel("우선순위"),
         "memo": _plain(pr.get("메모", {}).get("rich_text", [])),
     }
 
 
-def query_tasks(filter_: dict | None = None, limit: int = 200, cfg=None) -> list[dict]:
+def query_tasks(filter_: dict | None = None, limit: int = 1000, cfg=None) -> list[dict]:
     """할 일 목록 조회 (마감일 빠른 순, 마감 없는 건 뒤)."""
     body: dict = {"sorts": [{"property": "마감일", "direction": "ascending"}], "page_size": min(100, limit)}
     if filter_:
@@ -189,15 +192,16 @@ def query_tasks(filter_: dict | None = None, limit: int = 200, cfg=None) -> list
 
 
 def task_props(title: str | None = None, status: str | None = None, due: str | None | bool = False,
-               category: str | None = None, priority: str | None = None, memo: str | None = None) -> dict:
-    """바꿀 값만 노션 속성으로. due=None 이면 마감일 지우기, False면 그대로."""
+               category: str | None = None, priority: str | None = None, memo: str | None = None,
+               end: str | None = None) -> dict:
+    """바꿀 값만 노션 속성으로. due=None 이면 마감일 지우기, False면 그대로. end는 due와 같이 줄 때만."""
     props: dict = {}
     if title is not None:
         props["작업"] = {"title": [{"text": {"content": title[:200]}}]}
     if status is not None:
         props["상태"] = {"status": {"name": status}}
     if due is not False:
-        props["마감일"] = {"date": {"start": due} if due else None}
+        props["마감일"] = {"date": {"start": due, "end": end} if due else None}
     if category is not None:
         props["카테고리"] = {"select": {"name": category}}
     if priority is not None:

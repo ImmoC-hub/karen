@@ -22,12 +22,12 @@ CONFIRM_WAIT = 60
 REPLY_WAIT = 200  # 이만큼(초) 지나도 안 끝나면 '하는 중'이라고 먼저 답함 (일은 계속)
 MAX_MSG = 64 * 1024
 
-DIRECT = {"lms_check", "add_todo", "complete_todo", "undo_organize"}  # 바로 함
+DIRECT = {"lms_check", "add_todo", "add_event", "complete_todo", "undo_organize"}  # 바로 함
 CONFIRM = {"update_todo", "delete_todo", "organize_files", "lms_download", "start_watch_lecture", "capture_lecture_week",
            "run_skill"}  # 캐런 창에서 확인
-LABEL = {"update_todo": "할 일 고치기", "delete_todo": "할 일 지우기", "organize_files": "다운로드 정리", "lms_download": "사캠 자료 받기",
+LABEL = {"update_todo": "할 일·일정 고치기", "delete_todo": "할 일·일정 지우기", "organize_files": "다운로드 정리", "lms_download": "사캠 자료 받기",
          "start_watch_lecture": "강의 시청", "capture_lecture_week": "강의 캡처", "run_skill": "스킬 실행", "lms_check": "사캠 확인",
-         "add_todo": "할 일 추가", "complete_todo": "할 일 완료", "undo_organize": "정리 되돌리기"}
+         "add_todo": "할 일 추가", "add_event": "일정 추가", "complete_todo": "할 일 완료", "undo_organize": "정리 되돌리기"}
 
 lock = threading.RLock()  # 내 명령과 클로드의 명령이 겹치지 않게
 _yield = threading.Event()  # 내가 말했음 → 떠 있는 클로드 확인 창은 닫음

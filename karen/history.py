@@ -25,7 +25,7 @@ def record(tool: str, args: dict, ok: bool, text: str, secs: float, by: str | No
         "text": (text or "")[:500],
     }
     if by:
-        row["by"] = by  # 클로드가 시킨 일
+        row["by"] = by  # claude: 클로드가 시킨 일, auto: 매일 하는 자동 확인
     try:
         LOG.parent.mkdir(parents=True, exist_ok=True)
         if LOG.exists() and LOG.stat().st_size > MAX_BYTES:

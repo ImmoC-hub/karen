@@ -30,6 +30,15 @@ def get_todos(when: str | None = None) -> str:
     return list_todos(when=when).text
 
 
+def get_events(when: str | None = None) -> str:
+    from .tools.todo import list_events
+
+    r = list_events(when=when)
+    if r.ask:
+        raise ValueError(r.text)
+    return r.text
+
+
 def get_deadlines() -> str:
     """마지막 사캠 확인 때 본 볼 영상과 시험·퀴즈 중 마감이 남은 것."""
     import datetime as dt
@@ -167,7 +176,8 @@ def _read(fn, desc: str, **props) -> dict:
 
 _INT, _STR, _BOOL = {"type": "integer"}, {"type": "string"}, {"type": "boolean"}
 READS = [
-    _read(get_todos, "노션 할 일 목록 (완료 제외). when: 오늘/내일/이번 주/다음 주/지난 것/전체", when=_STR),
+    _read(get_todos, "노션 할 일 목록 (완료·일정 제외). when: 오늘/내일/이번 주/다음 주/지난 것/전체", when=_STR),
+    _read(get_events, "노션 일정 (회의·약속처럼 완료 처리가 없는 것). when: 오늘/내일/이번 주/다음 달/주말/금요일/2026-12-28/지난 것. 없으면 앞으로의 일정 전부", when=_STR),
     _read(get_deadlines, "사캠에서 볼 영상과 시험·퀴즈의 남은 마감 (마지막 사캠 확인 기준)"),
     _read(get_status, "캐런이 켜져 있는지, 지금 뒤에서 하는 일(사캠 확인·강의 시청·캡처)과 진행 상황"),
     _read(get_history, "캐런이 한 작업 이력 (최근 것이 아래)", limit=_INT, failed_only=_BOOL),

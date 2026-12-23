@@ -175,6 +175,16 @@ class Checker:
         self._thread.join(timeout=30)
 
     @property
+    def stopped(self) -> bool:
+        return self._stop.is_set()
+
+    @property
+    def news(self) -> bool:
+        """알려 줄 새 소식이 있는지."""
+        return bool(self.term_note) or any(r.tasks or r.notices or r.videos or r.downloaded or r.completed or r.notes
+                                           for r in self.results)
+
+    @property
     def running(self) -> bool:
         return self._thread.is_alive()
 
@@ -758,9 +768,15 @@ def active() -> Checker | None:
     ),
 )
 def lms_check() -> ToolResult:
-    global _active
     if active():
         return ToolResult(_active.status())
+    begin()
+    return ToolResult("사캠 확인 시작할게. 끝나면 알려 줄게.")  # 과목 수는 학기 확인 뒤에 정해짐
+
+
+def begin(auto: bool = False) -> Checker:
+    """뒤에서 시작. auto: 매일 하는 자동 확인 → 이력만 남기고, 보여 주는 것은 부른 쪽(daily.py)이 함."""
+    global _active
     from .. import history
     from .. import io as kio
 
@@ -769,7 +785,9 @@ def lms_check() -> ToolResult:
     c = _active
 
     def on_end(msg: str, report: Path | None, failed: bool) -> None:
-        history.record("lms_check", {}, not failed, msg, time.time() - c.started)
+        history.record("lms_check", {}, not failed, msg, time.time() - c.started, by="auto" if auto else None)
+        if auto:
+            return
         if failed:
             kio.error(msg, doc=c.detail_doc())
         else:
@@ -778,7 +796,7 @@ def lms_check() -> ToolResult:
 
     c.on_end = on_end
     c.start()
-    return ToolResult("사캠 확인 시작할게. 끝나면 알려 줄게.")  # 과목 수는 학기 확인 뒤에 정해짐
+    return c
 
 
 def shutdown() -> str | None:

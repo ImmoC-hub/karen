@@ -7,7 +7,7 @@ import threading
 import time
 import traceback
 
-from . import ask, bridge, claude_ask, convo, errors, guard, history, io, ollama, registry, remind, skills, talklog, tools  # noqa: F401  (tools import = 도구 등록)
+from . import ask, bridge, claude_ask, convo, daily, errors, guard, history, io, ollama, registry, remind, skills, talklog, tools  # noqa: F401  (tools import = 도구 등록)
 from .config import load_config
 from .registry import ToolResult
 from .router import Call, make_router
@@ -342,9 +342,25 @@ def gui_main(cfg, args) -> None:
             return True
         return False
 
-    def notice(text: str) -> None:  # 마감 알림: 소리 없이 창에만
+    notices: dict[str, str] = {}  # 아직 확인 안 한 알림 (마감, 매일 사캠 확인). 같이 떠 있게 합쳐서 보냄
+
+    def notice(text: str, kind: str = "remind") -> None:  # 소리 없이 창에만
         io._log(text)
-        gui.post("notice", text)
+        notices[kind] = text
+        gui.post("notice", "\n".join(notices.values()))
+
+    def notice_seen() -> None:
+        notices.clear()
+        remind.acknowledge()
+
+    def daily_show(c) -> None:  # 매일 사캠 확인 결과
+        if c.failed:
+            io.error(c.summary(), doc=c.detail_doc())
+        elif c.news:
+            notice(c.summary(), "lms")
+            io.emit("doc", c.detail_doc())
+        else:
+            remote_show(c.summary())
 
     def remote_show(text: str) -> None:  # 클로드가 시킨 일: 말하지 않고 창에 글자로만
         io._log(text)
@@ -352,7 +368,7 @@ def gui_main(cfg, args) -> None:
 
     executor = bridge.Executor(gui.confirm_remote, remote_show,
                                lambda: gui.state == "idle" and not gui.pending and "voice" in ctx)
-    gui.on_notice_seen = remind.acknowledge
+    gui.on_notice_seen = notice_seen
 
     def worker() -> None:
         try:
@@ -369,6 +385,7 @@ def gui_main(cfg, args) -> None:
                 traceback.print_exc()
             threading.Thread(target=claude_ask.check_login, args=(cfg,), daemon=True).start()
             remind.start(cfg, notice, lambda: gui.state == "idle" and not gui.pending and winutil.idle_seconds() < 60)
+            ctx["daily"] = daily.start(cfg, daily_show, lambda: gui.state == "idle" and not gui.pending)
             router = make_router(cfg, args.backend)
             if hasattr(router, "warm"):  # 로컬 모델: Ollama를 켜 두고, 부르면 미리 데움
                 threading.Thread(target=ollama.ensure, args=(cfg.local_base_url,), daemon=True).start()
@@ -386,6 +403,8 @@ def gui_main(cfg, args) -> None:
     finally:
         if tray:
             tray.stop()
+        if ctx.get("daily"):
+            ctx["daily"].set()
         shutdown()
         ollama.stop()
 

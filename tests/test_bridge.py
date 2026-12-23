@@ -41,7 +41,7 @@ class Base(unittest.TestCase):
 
 
 class Run(Base):
-    ARGS = {"add_todo": {"title": "장보기"}, "complete_todo": {"task": "장보기"}, "update_todo": {"task": "장보기"},
+    ARGS = {"add_event": {"title": "a", "when": "내일"}, "add_todo": {"title": "장보기"}, "complete_todo": {"task": "장보기"}, "update_todo": {"task": "장보기"},
             "delete_todo": {"task": "장보기"}, "capture_lecture_week": {"course": "컴구", "week": 13}}
 
     def test_direct(self):
