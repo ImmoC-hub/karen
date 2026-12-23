@@ -43,6 +43,7 @@ class PanelMixin:
         self.phint = tk.Label(body, fg=DIM, bg=BG, font=(FONT, 8), anchor="w")
         self.phint.pack(fill="x", padx=S(11), pady=(S(5), S(7)))
         p.update()
+        self._sending = False
         self.ime = InlineIME(self.entry)  # 한글 조합 중 글자를 입력창 안에 바로 보여 줌
         self.phwnd = user32.GetAncestor(p.winfo_id(), 2)
         setup_toolwindow(self.phwnd)
@@ -174,7 +175,15 @@ class PanelMixin:
             self.close_panel(restore=False)
 
     def _submit(self) -> None:
-        text = self.entry.get().strip()
+        if self.mode == "input" and not self._sending:
+            self._sending = True  # 끝 글자를 기다리는 사이 Enter를 또 눌러도 한 번만
+            self.ime.finish(self._send)
+
+    def _send(self, text: str) -> None:
+        self._sending = False
+        if self.mode != "input":  # 그 사이 Esc 등으로 닫힘
+            return
+        text = text.strip()
         self.close_panel()
         if text:
             if not (self.errors and wants_detail(text)):
