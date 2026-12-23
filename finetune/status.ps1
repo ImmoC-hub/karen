@@ -10,5 +10,6 @@ nvidia-smi -i 6,7 --query-gpu=memory.used,utilization.gpu --format=csv,noheader
 tr '\r' '\n' < train.log | grep -aE "s/it" | tail -1 | grep -aoE "[0-9]+/[0-9]+ \[[^]]*\]" | tail -1
 tr '\r' '\n' < train.log | grep -aoE "\{'(loss|eval_loss|train_runtime)'.*\}" | tail -8 | cut -c1-200
 grep -aE "^exit|Error" train.log | tail -3
+[ -f after.log ] && tail -4 after.log | cut -c1-200
 '@
 $s | & "$env:WINDIR\System32\OpenSSH\ssh.exe" -o BatchMode=yes -o ConnectTimeout=15 -p $port $target "tr -d '\r' | bash -s"
