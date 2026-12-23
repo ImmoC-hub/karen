@@ -133,6 +133,8 @@ class KeyGate(_Hook):
       quick, n    : Ctrl을 누른 채로 번호 (목록이 떠 있을 땐 번호만도 됨)
       menu_close  : 목록이 떠 있을 때 Esc(삼킴) 또는 다른 키(안 삼킴)
       esc         : 목록 없이 창만 떠 있을 때 Esc(삼킴, Ctrl/Alt 없이) → 끄기
+      confirm, (확인 창, 키) : 예/아니오를 묻는 중 (active는 꺼져 있음). 키는 yes / no / left / right / enter.
+                    Ctrl+1·2는 늘, Esc는 confirm_esc, ← → Enter는 confirm_nav일 때만. 창이 뜨기 전부터 누르고 있던 키는 답이 아님
     """
 
     def __init__(self, on_event: Callable[[str, object], None]):
@@ -141,6 +143,10 @@ class KeyGate(_Hook):
         self.active = False  # GUI가 갱신
         self.menu_open = False  # GUI가 갱신
         self.listening = False  # GUI가 갱신
+        self.confirm: object | None = None  # 묻고 있는 확인 창 (GUI가 갱신. 답이 다른 확인 창으로 가지 않게 같이 보냄)
+        self.confirm_esc = self.confirm_nav = False  # GUI가 갱신
+        self.confirm_from = 0.0  # 이 시각(monotonic)부터 키를 받음
+        self._down: set[int] = set()  # 눌려 있는 키 (누르고 있어서 되풀이되는 것 구분)
         self._ctrl = False
         self._other = False  # Ctrl 누른 동안 다른 키도 눌렀나 (Ctrl+C 등은 목록 안 띄움)
         self._eaten: set[int] = set()  # 누름을 삼킨 키는 뗌도 삼킴
@@ -148,6 +154,22 @@ class KeyGate(_Hook):
     @property
     def ctrl_clean(self) -> bool:
         return self._ctrl and not self._other
+
+    @staticmethod
+    def _held(*vks: int) -> bool:
+        return any(ctypes.windll.user32.GetAsyncKeyState(v) & 0x8000 for v in vks)
+
+    def _confirm_key(self, vk: int, w: int) -> str | None:
+        if self._ctrl:
+            return {1: "yes", 2: "no"}.get(_digit(vk))
+        if w == WM_SYSKEYDOWN:  # Alt 같이 누름
+            return None
+        if vk == VK_ESCAPE:
+            return "no" if self.confirm_esc else None
+        what = {0x25: "left", 0x27: "right", VK_RETURN: "enter"}.get(vk)
+        if what is None or not self.confirm_nav or self._held(0x10, 0x5B, 0x5C):  # Shift·Win과 같이 누른 것은 다른 앱의 것
+            return None
+        return what
 
     def _key(self, vk: int, down: bool, w: int) -> bool:
         if vk in VK_CTRLS:  # Ctrl 자체는 절대 삼키지 않음 (다른 앱에 Ctrl이 눌린 채로 남지 않게)
@@ -163,12 +185,24 @@ class KeyGate(_Hook):
                 self._ctrl = False
             return False
         if not down:
+            self._down.discard(vk)
             if vk in self._eaten:
                 self._eaten.discard(vk)
                 return True
             return False
+        fresh = vk not in self._down
+        self._down.add(vk)
         if self._ctrl:
             self._other = True
+        if not fresh and vk in self._eaten:  # 삼킨 키를 계속 누르고 있음 → 다른 앱으로 새지 않게
+            return True
+        if self.confirm is not None:
+            what = self._confirm_key(vk, w) if fresh and time.monotonic() >= self.confirm_from else None
+            if what is None:
+                return False
+            self.on_event("confirm", (self.confirm, what))
+            self._eaten.add(vk)
+            return True
         if not self.active:
             return False
         n = _digit(vk)

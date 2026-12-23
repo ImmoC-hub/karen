@@ -37,6 +37,7 @@ from .theme import (BG, BTN_HOT, ERR, KEY, FONT, GREEN, MOODS, SCAN, SCREEN, STA
 from .winapi import HWND_TOPMOST, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, _work_area, setup_toolwindow, user32
 
 
+CONFIRM_GRACE = 0.5  # 확인 창이 뜨고 이만큼(초)은 키를 안 받음 (치고 있던 키가 답이 되지 않게)
 SHOWN = 400  # 말풍선에 넣는 대답 한 번의 글자 수 (전체는 자세히 보기로)
 
 
@@ -63,6 +64,7 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
         self.visible = False
         self.hide_at = 0.0
         self.pending: tuple[threading.Event, dict] | None = None
+        self.choice = False  # 확인 창에서 ← →로 고른 것 (처음은 아니오)
         self.heard_text = ""
         self.errors: list[tuple[str, dict]] = []  # 아직 확인 안 한 실패 (요약, 자세히 보기 문서)
         self.err_serial = 0  # 실패가 생길 때마다 +1
@@ -140,7 +142,7 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
 
     def confirm_remote(self, question: str, timeout: float, cancel: threading.Event) -> bool | None:
         """클로드가 시킨 일의 확인. 말하지 않고, timeout초가 지나거나 cancel이 켜지면(내가 말함) None."""
-        ev, box = threading.Event(), {}
+        ev, box = threading.Event(), {"remote": True}
         self.post("confirm", (question, ev, box))
         end = time.time() + timeout
         while time.time() < end and not cancel.is_set():
@@ -244,7 +246,8 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
                 return
             if self.mode == "menu":
                 self.close_panel()
-            self.pending = (ev, box)
+            self.pending, self.choice = (ev, box), False
+            self.gate.confirm_from = time.monotonic() + CONFIRM_GRACE
             self._add_line(question)
             self.show()
         self._relayout()
@@ -476,12 +479,14 @@ class KarenGUI(PanelMixin, FaceMixin, DetailMixin):
             t.configure(height=y)
         if self.pending:  # [예]/[아니오] (화면 아래쪽)
             W, H = self.fw, self.fh
-            bh, gap, bw = S(26), S(8), S(110)
+            bh, gap, bw = S(26), S(8), S(124)
+            nav = not self.pending[1].get("remote")  # ← →로 고를 수 있으면 고른 쪽을 밝게
             by = H - (S(60) if full else S(10))
-            for i, (label, tag) in enumerate((("예", "btn_yes"), ("아니오", "btn_no"))):
+            for i, (label, tag) in enumerate((("예  ^1", "btn_yes"), ("아니오  ^2 · Esc", "btn_no"))):
+                on = nav and self.choice == (i == 0)
                 x0 = W // 2 - bw - gap // 2 + i * (bw + gap)
-                f.create_rectangle(x0, by - bh, x0 + bw, by, fill=m.btn, outline=m.line, width=2, tags=("ui", tag))
-                f.create_text(x0 + bw // 2, by - bh // 2, text=label, fill=m.line, font=(FONT, 10, "bold"),
+                f.create_rectangle(x0, by - bh, x0 + bw, by, fill=m.line if on else m.btn, outline=m.line, width=2, tags=("ui", tag))
+                f.create_text(x0 + bw // 2, by - bh // 2, text=label, fill=m.btn if on else m.line, font=(FONT, 10, "bold"),
                               tags=("ui", tag))
         self._place()
         self._sync_gate()

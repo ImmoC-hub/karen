@@ -70,6 +70,11 @@ class PanelMixin:
         # 오류·자세히 보기를 띄워 둔 채 오래 있을 때(resting)는 다른 앱의 Enter/Esc를 뺏지 않는다
         self.gate.active = (self.visible and self.pending is None and self.mode != "input"
                             and not self.dfocus and not self.resting)
+        typing = self.mode == "input" or self.dfocus
+        self.gate.confirm_esc = not typing
+        # ← → Enter는 내가 시킨 일일 때만 (클로드가 시킨 확인은 다른 앱에 글을 쓰던 중에 뜰 수 있음)
+        self.gate.confirm_nav = self.pending is not None and not typing and not self.pending[1].get("remote")
+        self.gate.confirm = self.pending[0] if self.pending else None
         self.gate.menu_open = self.mode == "menu"
         self.gate.listening = self.state == "listening"  # Enter는 듣는 중에만 (다른 앱의 Enter를 뺏지 않게)
 
@@ -213,6 +218,15 @@ class PanelMixin:
         if kind == "enter":
             if self.state == "listening":  # 큐에서 기다리는 사이 녹음이 끝났으면 무시
                 self.open_input()
+        elif kind == "confirm":
+            asked, what = v
+            if self.pending is None or self.pending[0] is not asked:
+                return  # 그사이 닫힌 확인 창
+            if what in ("left", "right"):
+                self.choice = what == "left"
+                self._relayout()
+            else:
+                self._answer(self.choice if what == "enter" else what == "yes")
         elif kind == "ctrl_down":
             self.root.after(350, self._ctrl_hold)
         elif kind == "ctrl_tap":  # 듣는 중에 Ctrl 딸깍 = 말 끝 (바로 받아쓰기 시작)
