@@ -28,6 +28,8 @@ _MODAL_JS = r"""() => {
     }
     return null }""" % (repr(_MODAL_SEL), _MODAL_BTN.replace("/", r"\/"))
 
+EXTRA_SECONDS = 180  # 영상이 끝난 뒤 더 듣는 시간
+
 
 class Watcher:
     def __init__(self, courses: Course | list[Course], week: int | None, mute: bool, own_desktop: bool = False):
@@ -349,6 +351,22 @@ class Watcher:
                 self._note(f"Panopto 로그인 팝업 처리 실패 ({tries[id(p)]}/3): {err}")
         return reopened
 
+    def _listen_extra(self, page) -> bool:
+        """영상이 끝난 뒤 EXTRA_SECONDS만큼 학습 화면을 연 채 다시 재생한다. 도중에 멈추라고 하면 False.
+        사캠은 화면을 열어 둔 시간으로 완료를 따져서, 영상이 끝나자마자 닫으면 몇 초 모자라 미완료로 남을 수 있다."""
+        self.log.append(f"영상 끝, 시간이 모자라지 않게 {EXTRA_SECONDS // 60}분 더 재생")
+        until = time.time() + EXTRA_SECONDS
+        last_play = 0.0
+        while not self._stop.is_set() and time.time() < until:
+            self._check_login(page)
+            self._dismiss_modal(page)
+            st, frame = read_player_state(page)
+            if st and frame and (st["paused"] or st["ended"]) and time.time() - last_play > 5:
+                last_play = time.time()
+                press_play(frame)
+            self._stop.wait(3.0)
+        return not self._stop.is_set()
+
     def _watch_one(self, ctx, page, v: Video, max_seconds: float | None = None) -> tuple[bool, str]:
         """max_seconds를 주면 그만큼 재생이 진행됐을 때 성공으로 끝낸다(테스트용)."""
         self.pos = None
@@ -422,6 +440,8 @@ class Watcher:
                 wrapped = d > 0 and last_t >= d - 30 and t < last_t - 10
                 if st["ended"] or wrapped or (d > 0 and t >= d - 1.5):
                     self._stop.wait(5)  # 마지막 진도 전송 여유
+                    if not self._listen_extra(page):
+                        return False, "중지됨"
                     self._finish_study(page)
                     return True, ""
                 if st["paused"]:

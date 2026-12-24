@@ -62,6 +62,45 @@ class Videos(unittest.TestCase):
         self.assertNotIn("볼것", self.ids(datetime(2026, 12, 7)))
 
 
+class ListenExtraTest(unittest.TestCase):
+    """영상이 끝나도 3분 더 재생한 뒤에 '학습종료'를 누른다."""
+
+    def run_watch(self, stop_at=None):
+        from unittest import mock
+
+        from karen.tools.lecture_watch import watcher as m
+        from karen.tools.lecture_watch.videos import Video
+
+        now = [1000.0]
+        w = m.Watcher.__new__(m.Watcher)
+        w.log, w.finished_at, w.plays = [], None, 0
+        w._stop = mock.Mock()
+        w._stop.wait.side_effect = lambda s: now.__setitem__(0, now[0] + s)
+        w._stop.is_set.side_effect = lambda: stop_at is not None and now[0] >= 1000 + stop_at
+        w._check_login = w._dismiss_modal = lambda page: None
+        w._handle_popups = lambda *a: False
+        w._finish_study = lambda page: setattr(w, "finished_at", now[0] - 1000)
+        play = mock.Mock(return_value="btn")
+        ended = {"t": 600, "d": 600, "paused": True, "ended": True}
+        t = datetime(2026, 12, 1)
+        with mock.patch.object(m.time, "time", lambda: now[0]), mock.patch.object(m, "save_cookies"), \
+                mock.patch.object(m, "read_player_state", return_value=(ended, object())), \
+                mock.patch.object(m, "press_play", play):
+            ok, why = w._watch_one(mock.Mock(), mock.Mock(), Video("a", 1, "강의", 10, t, t))
+        return w, ok, why, play
+
+    def test_waits_three_minutes(self):
+        w, ok, _, play = self.run_watch()
+        self.assertTrue(ok)
+        self.assertGreaterEqual(w.finished_at, 180)
+        self.assertLess(w.finished_at, 210)
+        self.assertTrue(play.called)
+
+    def test_stop_during_extra(self):
+        w, ok, why, _ = self.run_watch(stop_at=60)
+        self.assertEqual((ok, why, w.finished_at), (False, "중지됨", None))
+
+
 class NoAttendChoiceTest(unittest.TestCase):
     """출석 미반영 영상은 다른 영상이 있든 없든 볼지 물어본다."""
 
