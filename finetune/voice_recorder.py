@@ -30,6 +30,8 @@ OUT = clip_editor.OUT / "recorded"
 PORT = 8766
 RATE = 16000
 MAX_SEC = 15.0
+END_SILENCE = 1.0  # 말한 뒤 이만큼 조용하면 저절로 끝
+TAIL = 0.5  # 스페이스바로 끝내도 이만큼 더 녹음 (바로 멈추면 마지막 글자가 잘렸음)
 
 TEXTS = """
 캐런
@@ -198,6 +200,11 @@ def sentences() -> list[dict]:
     return rows
 
 
+def written(text: str) -> str:
+    """읽으라고 한글로 적어 둔 숫자 → 위스퍼가 적는 꼴 (학습·채점 정답용)."""
+    return text.replace("십삼 주차", "13주차").replace("십일월 이일", "11월 2일")
+
+
 def load() -> dict:
     p = OUT / "recorded.json"
     return json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
@@ -210,6 +217,8 @@ class Mic:
         self.lock = threading.RLock()
         self.stream = self.timer = None
         self.chunks: list[np.ndarray] = []
+        self.spoke = 0.0  # 말소리가 들린 시간(초)
+        self.quiet = 0.0  # 마지막 말소리 뒤로 조용한 시간(초)
 
     def start(self) -> None:
         import sounddevice as sd
@@ -217,10 +226,16 @@ class Mic:
         with self.lock:
             self.close()
             self.chunks = chunks = []
+            self.spoke = self.quiet = 0.0
             ready = threading.Event()
 
             def cb(data, frames, t, status):
                 chunks.append(data[:, 0].copy())
+                sec = len(data) / RATE
+                if float(np.sqrt(np.mean(data ** 2))) >= 0.008:
+                    self.spoke, self.quiet = self.spoke + sec, 0.0
+                else:
+                    self.quiet += sec
                 ready.set()
 
             self.stream = sd.InputStream(samplerate=RATE, channels=1, dtype="float32", callback=cb)
@@ -243,10 +258,15 @@ class Mic:
 
     def stop(self) -> np.ndarray:
         with self.lock:
+            if self.stream and self.quiet < TAIL:
+                time.sleep(TAIL)
             self.close()
             chunks, self.chunks = self.chunks, []
-        audio = np.concatenate(chunks) if chunks else np.zeros(0, "float32")
-        return audio[: max(0, audio.size - RATE // 10)]  # 끝의 스페이스바 소리
+        return np.concatenate(chunks) if chunks else np.zeros(0, "float32")
+
+    def finished(self) -> bool:
+        """말을 했고 그 뒤로 조용한가 (또는 시간이 다 돼서 마이크가 꺼졌나)."""
+        return self.stream is None or (self.spoke >= 0.15 and self.quiet >= END_SILENCE)
 
 
 MIC = Mic()
@@ -260,6 +280,8 @@ def problem(audio: np.ndarray) -> str:
     rms = np.sqrt(np.mean(audio[: n * 800].reshape(n, 800) ** 2, axis=1))
     if rms.max() < 0.01:
         return "소리가 거의 안 들려요. 조금 더 크게 말하거나 마이크를 확인하세요"
+    if rms[-2:].max() > 0.1 * np.percentile(rms, 95):
+        return "말이 끝나기 전에 끊겼어요. 다시 읽어 주세요"
     if np.mean(np.abs(audio) > 0.99) > 0.001:
         return "소리가 너무 커서 깨졌어요. 조금 떨어져서 말하세요"
     return ""
@@ -305,24 +327,25 @@ button:disabled{opacity:.4;cursor:default}:focus-visible{outline:2px solid #5fd3
 <div id="card"><div id="text"></div><div id="state" role="status"></div></div><p id="err" role="alert"></p>
 <div class="line"><button id="rec">녹음 (스페이스)</button><button id="cancel">이번 것 버리기 (Esc)</button>
 <button id="play">들어보기 (P)</button><button id="prev">이전 (←)</button><button id="next">다음 (→)</button></div>
-<p style="margin-top:20px"><kbd>스페이스</kbd> 를 누르고 "말하세요"가 뜨면 읽고, 다 읽으면 다시 <kbd>스페이스</kbd>. 저장하고 다음 문장으로 넘어가요.
+<p style="margin-top:20px"><kbd>스페이스</kbd> 를 누르고 "말하세요"가 뜨면 읽으세요. 다 읽고 1초쯤 가만히 있으면 저절로 저장하고 다음 문장으로 넘어가요.
 잘못 읽었으면 <kbd>Esc</kbd>, 이미 저장된 것은 <kbd>←</kbd> 로 돌아가 다시 녹음하면 바뀌어요.</p><script>
-const $=id=>document.getElementById(id),au=new Audio();let rows=[],at=0,mode='idle',limit;
+const $=id=>document.getElementById(id),au=new Audio();let rows=[],at=0,mode='idle',poll;
 function show(){const r=rows[at],n=rows.filter(x=>x.done).length;$('text').textContent=r.text;
  $('count').textContent=`${n} / ${rows.length} 녹음함`+(n==rows.length?' · 다 했어요!':'');$('bar').max=rows.length;$('bar').value=n;
  $('card').className=mode=='rec'?'on':'';
- $('state').textContent={idle:r.done?'녹음돼 있어요 (다시 녹음하면 바뀜)':'스페이스를 누르면 시작',wait:'잠깐만요…',rec:'● 말하세요'}[mode];
+ $('state').textContent={idle:r.done?'녹음돼 있어요 (다시 녹음하면 바뀜)':'스페이스를 누르면 시작',wait:'잠깐만요…',rec:'● 말하세요 (다 읽으면 저절로 저장)'}[mode];
  $('rec').textContent=mode=='rec'?'다 읽음 (스페이스)':'녹음 (스페이스)';$('rec').disabled=mode=='wait';$('cancel').disabled=mode!='rec';
  $('play').disabled=mode!='idle'||!r.done;$('prev').disabled=mode!='idle'||at==0;$('next').disabled=mode!='idle'||at==rows.length-1}
 async function post(path,body={}){const q=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  if(!q.ok)throw Error(await q.text())}
 function go(i){if(mode!='idle'||i<0||i>=rows.length)return;au.pause();at=i;$('err').textContent='';show()}
-async function rec(){if(mode=='wait')return;clearTimeout(limit);const was=mode;mode='wait';show();$('err').textContent='';au.pause();
- try{if(was=='idle'){await post('/start');mode='rec';limit=setTimeout(rec,14000)}
+async function rec(){if(mode=='wait')return;clearInterval(poll);const was=mode;mode='wait';show();$('err').textContent='';au.pause();
+ try{if(was=='idle'){await post('/start');mode='rec';poll=setInterval(async()=>{
+   try{if((await (await fetch('/finished')).json())&&mode=='rec')rec()}catch(e){}},200)}
   else{await post('/stop',{id:rows[at].id});rows[at].done=true;mode='idle';
    let n=rows.findIndex((r,i)=>i>at&&!r.done);if(n<0)n=rows.findIndex(r=>!r.done);if(n>=0)at=n}}
  catch(e){mode='idle';$('err').textContent=e.message}show()}
-async function cancel(){if(mode!='rec')return;clearTimeout(limit);mode='wait';show();try{await post('/cancel')}catch(e){$('err').textContent=e.message}mode='idle';show()}
+async function cancel(){if(mode!='rec')return;clearInterval(poll);mode='wait';show();try{await post('/cancel')}catch(e){$('err').textContent=e.message}mode='idle';show()}
 function play(){if(mode!='idle'||!rows[at].done)return;au.src='/audio?id='+rows[at].id+'&t='+Date.now();
  au.play().catch(e=>{if(e.name!='AbortError')$('err').textContent='소리를 못 틀었어요: '+e.message})}
 $('rec').onclick=rec;$('cancel').onclick=cancel;$('play').onclick=play;$('prev').onclick=()=>go(at-1);$('next').onclick=()=>go(at+1);
@@ -345,8 +368,10 @@ class Handler(clip_editor.Handler):
             self._send(200, PAGE, "text/html; charset=utf-8")
         elif u.path == "/list":
             done = load()
-            self._send(200, json.dumps([{**r, "done": r["id"] in done} for r in sentences()], ensure_ascii=False),
+            self._send(200, json.dumps([{**r, "done": r["id"] in done and not done[r["id"]].get("redo")} for r in sentences()], ensure_ascii=False),
                        "application/json")
+        elif u.path == "/finished":
+            self._send(200, json.dumps(MIC.finished()), "application/json")
         elif u.path == "/audio" and (row := load().get(parse_qs(u.query).get("id", [""])[0])):
             self._send(200, clip_editor.playable(OUT / row["file"]), "audio/wav")
         else:

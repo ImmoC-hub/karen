@@ -141,8 +141,18 @@ python -m karen.main           # 텍스트만
   - 저장된 녹음 67개를 듣고 고침: `python finetune/clip_editor.py` → `data/voice_train/labels.json`. 쓸 수 있는 것 26개 (명령 17, 호출 9)
   - 지금 모델 채점: `python -X utf8 finetune/stt_eval.py`. 명령 17개 중 8개 다 맞음, 글자 오류율 28%. 힌트·소리 다듬기를 바꿔도 7~9개로 비슷해서 설정은 그대로 둠
   - 호출로 판단한 19개 중 진짜 "캐런"은 7개, 12개는 잘못 켜진 것 (안 쓰기로 표시한 것은 모두 잘못 켜진 것). 그 녹음은 `data/voice_train`에 "캐런이 아닌 소리" 예시로 남겨 둠
-  - [ ] 녹음하기: 캐런을 끄고 `python finetune/voice_recorder.py` (명령 149문장, 스페이스바로 녹음, 이어서 할 수 있음). 26문장은 학습에 안 넣고 채점용(split=test)
-  - [ ] 학습하고 전후 비교 (지금 26개와 녹음의 test 문장으로)
+  - [x] 녹음하기: 캐런을 끄고 `python finetune/voice_recorder.py` (명령 149문장. 26문장은 학습에 안 넣고 채점용)
+  - [x] 학습 (노트북 내장 GPU, 별도 가상환경 `finetune/.venv`, 약 40분): `train_whisper.py` → `blend_whisper.py 0.5` → `optimum-cli export openvino --model data/stt/whisper-voice-b50 --task automatic-speech-recognition-with-past --weight-format int8 data/stt/whisper-voice-b50-int8-ov` (먼저 `PYTHONUTF8=1`)
+  - 결과 (다 맞은 문장 / 글자 오류율, 지금 힌트 그대로):
+
+    | 모델 | 처음 보는 명령 26 | 그중 지난 과목 8 | 나머지 18 | 11~12월 실제 명령 녹음 17 |
+    |---|---|---|---|---|
+    | 원본 | 7 / 21% | 1 | 6 | 8 / 28% |
+    | 학습한 것 100% | 20 / 6% | 7 | 13 | 8 / 24% (일상 말을 틀리기 시작) |
+    | **50%씩 섞은 것** | 18 / 6% | 6 | 12 | 10 / 17% |
+
+  - [x] `config.toml`의 `[stt] command_model`을 `data/stt/whisper-voice-b50-int8-ov`로 바꿈 (2026-12-23. 되돌리려면 `data/stt/whisper-large-v3-turbo-int8-ov`)
+  - [ ] 새 학기 과목이 정해지면 새 과목명 문장 20~30개를 `voice_recorder.py`에 넣고 다시 녹음·학습 (지금 학습 문장의 40%가 2026-2학기 과목)
 - [x] **GUI 개선**
   - [x] 타자 입력: 한글을 칠 때마다 흰색 작은 네모가 뜨고 글자가 한 글자씩 밀리는 문제 수정 (IME 조합 중 표시 문제)
   - [x] 컨트롤 빠른 실행: 비슷한 기능끼리 묶고, 과목별로 하는 작업은 과목 번호를 누르면 옆에 세부 목록이 펼쳐지는 식으로 정리
